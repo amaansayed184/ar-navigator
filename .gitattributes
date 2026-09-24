@@ -1,0 +1,5 @@
+# keep LF everywhere (Prettier expects LF; Windows git would otherwise convert to CRLF)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ttf binary

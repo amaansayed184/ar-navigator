@@ -1,0 +1,314 @@
+import {
+  ViroAmbientLight,
+  ViroARScene,
+  ViroBox,
+  ViroMaterials,
+  ViroNode,
+  ViroPolygon,
+  ViroQuad,
+  ViroSphere,
+  ViroText,
+  ViroTrackingStateConstants,
+  type ViroCameraARHitTest,
+  type ViroCameraTransform,
+} from '@reactvision/react-viro';
+import { useRef } from 'react';
+
+import { RAD2DEG } from '@/core/geo/arFrame';
+import type { RouteGeometry } from '@/core/route/geometry';
+import { arCamera, useArStore } from '@/store/arStore';
+
+const AMBER = 'rgba(245, 158, 11, 0.78)';
+ViroMaterials.createMaterials({
+  arRoute: {
+    diffuseColor: AMBER,
+    lightingModel: 'Constant',
+    cullMode: 'None',
+    blendMode: 'Alpha',
+    writesToDepthBuffer: false,
+  },
+  arRouteDone: {
+    diffuseColor: 'rgba(148, 163, 184, 0.35)',
+    lightingModel: 'Constant',
+    cullMode: 'None',
+    blendMode: 'Alpha',
+    writesToDepthBuffer: false,
+  },
+  arArrow: {
+    diffuseColor: 'rgba(255, 255, 255, 0.95)',
+    lightingModel: 'Constant',
+    cullMode: 'None',
+    blendMode: 'Alpha',
+  },
+  arTurn: { diffuseColor: '#f59e0b', lightingModel: 'Constant', cullMode: 'None' },
+  arDest: { diffuseColor: '#ef4444', lightingModel: 'Blinn', cullMode: 'None' },
+  arDestRing: {
+    diffuseColor: 'rgba(239, 68, 68, 0.6)',
+    lightingModel: 'Constant',
+    cullMode: 'None',
+    blendMode: 'Alpha',
+  },
+  arReticle: {
+    diffuseColor: 'rgba(255, 255, 255, 0.9)',
+    lightingModel: 'Constant',
+    cullMode: 'None',
+    blendMode: 'Alpha',
+  },
+});
+
+const RIBBON_WIDTH = 1.2; // metres — a footpath-sized track
+const VIEW_BEHIND = 10;
+const VIEW_AHEAD = 90;
+
+// 2D shapes (polygon plane: x right, y "up" before the node rotation lays them on the ground)
+const FLAT_ARROW: [number, number][] = [
+  [0, 0.45],
+  [0.32, 0.05],
+  [0.12, 0.05],
+  [0.12, -0.35],
+  [-0.12, -0.35],
+  [-0.12, 0.05],
+  [-0.32, 0.05],
+];
+const SIGN_ARROW: [number, number][] = [
+  [0.55, 0],
+  [0.05, 0.45],
+  [0.05, 0.17],
+  [-0.5, 0.17],
+  [-0.5, -0.17],
+  [0.05, -0.17],
+  [0.05, -0.45],
+];
+const circle = (r: number, n = 20): [number, number][] =>
+  Array.from({ length: n }, (_, i) => [
+    Math.cos((i / n) * Math.PI * 2) * r,
+    Math.sin((i / n) * Math.PI * 2) * r,
+  ]);
+const DISC = circle(RIBBON_WIDTH / 2);
+const RING_OUTER = circle(0.9, 32);
+const RING_INNER = circle(0.65, 32);
+
+const yawDeg = (dx: number, dz: number) => Math.atan2(-dx, -dz) * RAD2DEG;
+
+/** Route ribbon (segment quads + joint discs), arrows and the next-turn sign, in route-frame coords. */
+function RouteTrack({
+  g,
+  progress,
+  nextVertex,
+  arrived,
+}: {
+  g: RouteGeometry;
+  progress: number;
+  nextVertex: number;
+  arrived: boolean;
+}) {
+  const from = progress - VIEW_BEHIND;
+  const to = progress + VIEW_AHEAD;
+  const items: React.ReactNode[] = [];
+
+  for (let i = 0; i < g.segmentCount; i++) {
+    const s0 = g.cumulative[i]!;
+    const s1 = g.cumulative[i + 1]!;
+    if (s1 < from || s0 > to) continue;
+    const a = g.points[i]!;
+    const b = g.points[i + 1]!;
+    const len = g.segmentLengths[i]!;
+    if (len < 0.05) continue;
+    const done = s1 < progress;
+    items.push(
+      <ViroNode
+        key={`seg-${i}`}
+        position={[(a.x + b.x) / 2, 0.02, (a.z + b.z) / 2]}
+        rotation={[0, yawDeg(b.x - a.x, b.z - a.z), 0]}
+      >
+        <ViroQuad
+          width={RIBBON_WIDTH}
+          height={len}
+          rotation={[-90, 0, 0]}
+          materials={[done ? 'arRouteDone' : 'arRoute']}
+        />
+      </ViroNode>,
+    );
+    if (i > 0) {
+      items.push(
+        <ViroPolygon
+          key={`joint-${i}`}
+          vertices={DISC}
+          holes={[]}
+          position={[a.x, 0.021, a.z]}
+          rotation={[-90, 0, 0]}
+          materials={[done ? 'arRouteDone' : 'arRoute']}
+        />,
+      );
+    }
+  }
+
+  // white arrows every 3 m on the stretch ahead
+  if (!arrived) {
+    for (
+      let d = Math.max(0, Math.ceil(progress / 3) * 3 + 2);
+      d < Math.min(g.total - 1, progress + 36);
+      d += 3
+    ) {
+      const p = g.pointAt(d);
+      const dir = g.directionAt(d);
+      items.push(
+        <ViroNode
+          key={`arrow-${d}`}
+          position={[p.x, 0.04, p.z]}
+          rotation={[0, yawDeg(dir.x, dir.z), 0]}
+        >
+          <ViroPolygon
+            vertices={FLAT_ARROW}
+            holes={[]}
+            rotation={[-90, 0, 0]}
+            materials={['arArrow']}
+          />
+        </ViroNode>,
+      );
+    }
+
+    // floating sign over the next real turn (≥ 20°), facing the approaching user
+    for (let i = Math.max(1, nextVertex); i < g.points.length - 1; i++) {
+      const angle = g.turnAngleAt(i);
+      if (Math.abs(angle) < (20 * Math.PI) / 180) continue;
+      if (g.cumulative[i]! - progress > 60) break;
+      const inc = g.segmentDirection(i - 1);
+      const p = g.points[i]!;
+      items.push(
+        <ViroNode
+          key={`sign-${i}`}
+          position={[p.x, 1.8, p.z]}
+          rotation={[0, yawDeg(inc.x, inc.z), 0]}
+        >
+          <ViroPolygon
+            vertices={SIGN_ARROW}
+            holes={[]}
+            scale={[1.4, 1.4, 1.4]}
+            rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
+            materials={['arTurn']}
+          />
+        </ViroNode>,
+      );
+      break;
+    }
+  }
+  return <>{items}</>;
+}
+
+function Destination({
+  x,
+  z,
+  name,
+  distance,
+}: {
+  x: number;
+  z: number;
+  name: string;
+  distance: string;
+}) {
+  return (
+    <ViroNode position={[x, 0, z]}>
+      <ViroPolygon
+        vertices={RING_OUTER}
+        holes={[RING_INNER]}
+        position={[0, 0.03, 0]}
+        rotation={[-90, 0, 0]}
+        materials={['arDestRing']}
+      />
+      <ViroBox
+        position={[0, 0.9, 0]}
+        width={0.06}
+        height={1.8}
+        length={0.06}
+        materials={['arDest']}
+      />
+      <ViroSphere position={[0, 1.95, 0]} radius={0.3} materials={['arDest']} />
+      <ViroText
+        text={`${name}\n${distance}`}
+        position={[0, 2.7, 0]}
+        width={4}
+        height={1.2}
+        scale={[0.6, 0.6, 0.6]}
+        transformBehaviors={['billboard']}
+        style={{ fontSize: 28, color: '#ffffff', textAlign: 'center', textAlignVertical: 'center' }}
+        outerStroke={{ type: 'Outline', width: 2, color: '#ef4444' }}
+      />
+    </ViroNode>
+  );
+}
+
+/** Root AR scene (rendered by ViroARSceneNavigator). */
+export function ArScene() {
+  const render = useArStore((s) => s.render);
+  const placement = useArStore((s) => s.placement);
+  const floorY = useArStore((s) => s.floorY);
+  const ground = useArStore((s) => s.ground);
+  const set = useArStore((s) => s.set);
+  const lastGround = useRef(0);
+
+  const onCamera = (t: ViroCameraTransform) => {
+    arCamera.position = t.position as [number, number, number];
+    arCamera.forward = t.forward as [number, number, number];
+    arCamera.up = t.up as [number, number, number];
+    arCamera.updatedAt = Date.now();
+  };
+
+  // continuous hit test at the screen centre → ground reticle / floor height (throttled to 5 Hz)
+  const onHit = (e: ViroCameraARHitTest) => {
+    const now = Date.now();
+    if (now - lastGround.current < 200) return;
+    lastGround.current = now;
+    const hit = e.hitTestResults.find((r) => r.type !== 'FeaturePoint') ?? null;
+    set({ ground: hit ? (hit.transform.position as [number, number, number]) : null });
+  };
+
+  const onTracking = (state: number) => {
+    set({
+      tracking:
+        state === ViroTrackingStateConstants.TRACKING_NORMAL
+          ? 'normal'
+          : state === ViroTrackingStateConstants.TRACKING_LIMITED
+            ? 'limited'
+            : 'unavailable',
+    });
+  };
+
+  const end = render ? render.geometry.points[render.geometry.points.length - 1]! : null;
+
+  return (
+    <ViroARScene
+      onCameraTransformUpdate={onCamera}
+      onCameraARHitTest={placement ? undefined : onHit}
+      onTrackingUpdated={onTracking}
+      anchorDetectionTypes={['PlanesHorizontal']}
+    >
+      <ViroAmbientLight color="#ffffff" intensity={800} />
+
+      {!placement && ground && (
+        <ViroPolygon
+          vertices={circle(0.25, 24)}
+          holes={[circle(0.18, 24)]}
+          position={[ground[0], ground[1] + 0.01, ground[2]]}
+          rotation={[-90, 0, 0]}
+          materials={['arReticle']}
+        />
+      )}
+
+      {placement && render && end && (
+        <ViroNode
+          position={[placement.x, floorY, placement.z]}
+          rotation={[0, placement.yaw * RAD2DEG, 0]}
+        >
+          <RouteTrack
+            g={render.geometry}
+            progress={render.progress}
+            nextVertex={render.nextVertex}
+            arrived={render.arrived}
+          />
+          <Destination x={end.x} z={end.z} name={render.destName} distance={render.destDistance} />
+        </ViroNode>
+      )}
+    </ViroARScene>
+  );
+}
