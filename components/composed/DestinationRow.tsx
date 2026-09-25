@@ -1,7 +1,9 @@
 import {
   IconBed,
   IconBuildingMonument,
+  IconBuildingStore,
   IconChevronRight,
+  IconCoffee,
   IconMapPin,
   IconMovie,
   IconPalette,
@@ -38,6 +40,14 @@ function categoryIcon(category?: string | null): React.ComponentType<TablerIconP
     case 'station':
     case 'railway':
       return IconTrain;
+    case 'mall':
+    case 'supermarket':
+    case 'department_store':
+      return IconBuildingStore;
+    case 'cafe':
+    case 'restaurant':
+    case 'fast_food':
+      return IconCoffee;
     default:
       return IconMapPin;
   }

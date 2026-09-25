@@ -1,10 +1,33 @@
 import type { Place } from '@/types/navigation';
 
 /**
- * A few walkable South Mumbai landmarks (coordinates from OpenStreetMap) so the flow can be demoed
- * without the IPD-27 backend. In IPD-27 these come from `GET /places/nearby`.
+ * Demo destinations (coordinates from OpenStreetMap) so the flow can be tried without the IPD-27
+ * backend: a walkable South Mumbai cluster, plus test spots in Kalyan and Vile Parle.
+ * In IPD-27 these come from `GET /places/nearby`. Explore sorts them by distance from you.
  */
 export const SAMPLE_PLACES: Place[] = [
+  {
+    // OSM building "metro" in the Metro Junction complex (next to Metro Tower), Netivali
+    id: 'sample-metro-junction-mall',
+    name: 'Metro Junction Mall',
+    category: 'mall',
+    address: 'Netivali, Kalyan East',
+    city: 'Kalyan',
+    latitude: 19.2244697,
+    longitude: 73.1255434,
+    source: 'sample',
+  },
+  {
+    // nearest Starbucks to D. J. Sanghvi College of Engineering (~320 m walk)
+    id: 'sample-starbucks-dj-sanghvi',
+    name: 'Starbucks (near D. J. Sanghvi)',
+    category: 'cafe',
+    address: 'East West Road No 1, Vile Parle West',
+    city: 'Mumbai',
+    latitude: 19.1045989,
+    longitude: 72.8366387,
+    source: 'sample',
+  },
   {
     id: 'sample-gateway',
     name: 'Gateway of India',
