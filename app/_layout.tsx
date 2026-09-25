@@ -1,3 +1,4 @@
+import '@/utils/polyfills'; // must stay first — see file
 import {
   DarkTheme,
   DefaultTheme,

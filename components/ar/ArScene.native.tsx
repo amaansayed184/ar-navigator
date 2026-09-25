@@ -9,6 +9,7 @@ import {
   ViroSphere,
   ViroText,
   ViroTrackingStateConstants,
+  type ViroAnchor,
   type ViroCameraARHitTest,
   type ViroCameraTransform,
 } from '@reactvision/react-viro';
@@ -16,7 +17,8 @@ import { memo, useEffect, useRef, useState } from 'react';
 
 import { RAD2DEG } from '@/core/geo/arFrame';
 import type { RouteGeometry } from '@/core/route/geometry';
-import { arCamera, useArStore } from '@/store/arStore';
+import { floorFromPlanes } from '@/core/geo/arCalibration';
+import { arCamera, arPlanes, useArStore } from '@/store/arStore';
 
 const AMBER = 'rgba(245, 158, 11, 0.78)';
 ViroMaterials.createMaterials({
@@ -63,8 +65,9 @@ ViroMaterials.createMaterials({
 });
 
 const RIBBON_WIDTH = 1.2; // metres — a footpath-sized track
-const VIEW_BEHIND = 10;
-const VIEW_AHEAD = 90;
+// draw only the nearby stretch: far segments can't be grounded reliably and would float across walls
+const VIEW_BEHIND = 5;
+const VIEW_AHEAD = 45;
 
 // 2D shapes (polygon plane: x right, y "up" before the node rotation lays them on the ground)
 const FLAT_ARROW: [number, number][] = [
@@ -318,6 +321,20 @@ export function ArScene() {
     set({ ground: hit ? (hit.transform.position as [number, number, number]) : null });
   };
 
+  // ARCore/ARKit horizontal planes → most plausible floor height (pavement/road below the phone)
+  const onPlane = (a: ViroAnchor) => {
+    if (a.type !== 'plane' || (a.alignment && !String(a.alignment).startsWith('Horizontal')))
+      return;
+    if (a.alignment === 'HorizontalDownward') return; // ceilings
+    const y = a.position[1] + (a.center?.[1] ?? 0);
+    arPlanes.set(a.anchorId, { y, area: (a.width ?? 0) * (a.height ?? 0) });
+    const floor = floorFromPlanes([...arPlanes.values()], arCamera.position[1]);
+    if (floor != null && floor !== useArStore.getState().planeFloorY) set({ planeFloorY: floor });
+  };
+  const onPlaneRemoved = (a?: ViroAnchor) => {
+    if (a) arPlanes.delete(a.anchorId);
+  };
+
   const onTracking = (state: number) => {
     set({
       tracking:
@@ -336,6 +353,9 @@ export function ArScene() {
       onCameraTransformUpdate={onCamera}
       onCameraARHitTest={placement ? undefined : onHit}
       onTrackingUpdated={onTracking}
+      onAnchorFound={onPlane}
+      onAnchorUpdated={onPlane}
+      onAnchorRemoved={onPlaneRemoved}
       anchorDetectionTypes={['PlanesHorizontal']}
     >
       <ViroAmbientLight color="#ffffff" intensity={800} />

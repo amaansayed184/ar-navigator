@@ -20,6 +20,7 @@ import { NavScene, type CameraMode, type ScreenPoint } from '@/components/three/
 import { Colors } from '@/constants/colors';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useLocation } from '@/hooks/useLocation';
+import { useAutoReroute } from '@/hooks/useAutoReroute';
 import { useNavigationSession } from '@/hooks/useNavigationSession';
 import { useWalkingRoute } from '@/hooks/useRoute';
 import { fetchOsmScene } from '@/services/osmScene';
@@ -77,7 +78,6 @@ export default function NavigateScreen() {
   // don't re-render this screen (and the whole 3D scene).
   const labelSetter = useRef<(p: ScreenPoint) => void>(() => {});
   const onDestinationScreen = useCallback((p: ScreenPoint) => labelSetter.current(p), []);
-  const [status, setStatus] = useState<string | null>(null);
 
   // Full-screen while navigating: hide the tab bar (TabBar honours tabBarStyle.display = 'none').
   const active = !!nav && !!destination;
@@ -86,28 +86,7 @@ export default function NavigateScreen() {
   }, [active, navigation]);
 
   // Auto-reroute when off route for a while (real GPS only).
-  const offSince = useRef<number | null>(null);
-  const lastReroute = useRef(0);
-  useEffect(() => {
-    if (!nav || simulate || nav.arrived) return;
-    if (!nav.offRoute) {
-      offSince.current = null;
-      if (status === 'Rerouting…') setStatus(null);
-      return;
-    }
-    const now = Date.now();
-    offSince.current ??= now;
-    if (now - offSince.current > 8000 && now - lastReroute.current > 20000) {
-      lastReroute.current = now;
-      setStatus('Rerouting…');
-      routeQ.recalculate();
-    }
-  }, [nav, simulate, routeQ, status]);
-
-  useEffect(() => {
-    if (routeQ.data && status === 'Rerouting…') setStatus(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeQ.data]);
+  const status = useAutoReroute(nav, routeQ.recalculate, routeQ.data, !simulate);
 
   if (!destination) {
     return (

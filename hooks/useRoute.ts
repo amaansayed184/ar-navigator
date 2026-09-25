@@ -15,9 +15,12 @@ export function useWalkingRoute() {
   const setOrigin = useNavStore((s) => s.setOrigin);
   const fix = useLocationStore((s) => s.fix);
 
-  // freeze the origin at the first GPS fix after a destination is chosen
+  // Freeze the origin once GPS is precise enough. The first fix is often a coarse network position
+  // tens of metres off, which put users "58 m off route" before they had moved. Waits at most 8 s.
   useEffect(() => {
-    if (destination && !origin && fix) setOrigin({ lat: fix.lat, lng: fix.lng });
+    if (!destination || origin || !fix) return;
+    const waited = Date.now() - useNavStore.getState().chosenAt;
+    if (fix.accuracy <= 30 || waited > 8000) setOrigin({ lat: fix.lat, lng: fix.lng });
   }, [destination, origin, fix, setOrigin]);
 
   const query = useQuery({

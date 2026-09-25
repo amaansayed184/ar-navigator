@@ -23,16 +23,19 @@ import { EmptyState } from '@/components/primitives/EmptyState';
 import { Colors } from '@/constants/colors';
 import { Theme } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
-import { cameraToRoute, yawFromVectors } from '@/core/geo/arFrame';
+import { fitYawFromTracks } from '@/core/geo/arCalibration';
+import { cameraToRoute, routeToWorld, yawFromVectors } from '@/core/geo/arFrame';
 import {
   computePlacement,
   gpsCorrection,
   rotateAbout,
   rotateY,
-  yawCorrectionFromWalk,
   type RoutePlacement,
 } from '@/core/geo/geoAlign';
+import { relativeBearing } from '@/core/nav/navigationEngine';
 import { toLocal } from '@/core/route/geo';
+import type { LatLng, Vec2 } from '@/core/route/types';
+import { useAutoReroute } from '@/hooks/useAutoReroute';
 import { useLocation } from '@/hooks/useLocation';
 import { useNavigationSession } from '@/hooks/useNavigationSession';
 import { useWalkingRoute } from '@/hooks/useRoute';
@@ -76,6 +79,8 @@ export default function ArNavigator() {
   const [support, setSupport] = useState<Support>('checking');
   const [headingSource, setHeadingSource] = useState<HeadingSource | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [calibrated, setCalibrated] = useState(false);
+  const calibratedRef = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flash = useCallback((text: string) => {
     setToast(text);
@@ -107,8 +112,32 @@ export default function ArNavigator() {
     return () => navigation.setOptions({ tabBarStyle: undefined });
   }, [support, navigation]);
 
-  // reset AR state when leaving / changing route
-  useEffect(() => () => setAr({ placement: null, ground: null, render: null }), [navRoute, setAr]);
+  // reset AR state when the screen goes away
+  useEffect(() => () => setAr({ placement: null, ground: null, render: null }), [setAr]);
+
+  // off route for a while → re-plan from here (same as 3D)
+  const rerouteStatus = useAutoReroute(nav, routeQ.recalculate, routeQ.data);
+
+  // After a reroute keep the AR alignment: both route frames are north-aligned, so the placement
+  // only has to move to where the new route's origin sits in the AR world.
+  const prevOrigin = useRef<LatLng | null>(null);
+  useEffect(() => {
+    const next = navRoute?.geoOrigin ?? null;
+    const old = prevOrigin.current;
+    prevOrigin.current = next;
+    const p = useArStore.getState().placement;
+    if (!p || !old || !next || (old.lat === next.lat && old.lng === next.lng)) return;
+    const w = routeToWorld(toLocal(next, old), p);
+    setAr({ placement: { x: w.x, z: w.z, yaw: p.yaw } });
+  }, [navRoute, setAr]);
+
+  // follow ARCore's floor estimate as it improves (only small steps — never jump through the ground)
+  const planeFloorY = useArStore((s) => s.planeFloorY);
+  useEffect(() => {
+    const st = useArStore.getState();
+    if (!st.placement || planeFloorY == null) return;
+    if (Math.abs(planeFloorY - st.floorY) < 1.2) setAr({ floorY: planeFloorY });
+  }, [planeFloorY, setAr]);
 
   // ---- data for the Viro scene ----
   useEffect(() => {
@@ -139,13 +168,14 @@ export default function ArNavigator() {
   }, [placement, pushPose]);
 
   // ---- keep the route glued to reality while walking ----
-  // 1) position: gently pull towards GPS (≤ 0.4 m per fix, so the route never visibly jumps)
-  // 2) direction: after ~15 m of walking, compare the AR-tracked walk with the GPS walk and
-  //    rotate the route by half the difference (fixes a bad compass reading at start)
+  // Direction: the compass at "Start" is only a first guess (phones held upright near cars and
+  // gates are often 20–90° off). While you walk, the AR-tracked path is best-fitted to the GPS
+  // path; the first lock (≥10 m) applies the full correction, later ones refine gently.
+  // Position: gently pulled towards GPS (≤ 0.4 m per fix, so the route never visibly jumps).
   useEffect(() => {
     if (!placement || !navRoute?.geoOrigin) return;
     const origin = navRoute.geoOrigin;
-    let walkStart: { cam: { x: number; z: number }; gps: { x: number; z: number } } | null = null;
+    const samples: { cam: Vec2; gps: Vec2 }[] = [];
     return useLocationStore.subscribe((s, prev) => {
       if (!s.fix || s.fix === prev.fix) return;
       if (useArStore.getState().tracking !== 'normal') return; // AR pose unreliable → don't correct
@@ -154,17 +184,30 @@ export default function ArNavigator() {
       const cam = { x: arCamera.position[0], z: arCamera.position[2] };
       const gps = toLocal(s.fix, origin);
 
-      if (s.fix.accuracy <= 15) {
-        if (!walkStart) walkStart = { cam, gps };
-        const arDelta = rotateY({ x: cam.x - walkStart.cam.x, z: cam.z - walkStart.cam.z }, -p.yaw);
-        const gpsDelta = { x: gps.x - walkStart.gps.x, z: gps.z - walkStart.gps.z };
-        if (Math.hypot(arDelta.x, arDelta.z) >= 15) {
-          const delta = yawCorrectionFromWalk(arDelta, gpsDelta);
-          if (delta != null) {
-            p = rotateAbout(p, cam, delta * 0.5);
-            if (Math.abs(delta) > 3 * DEG) flash('Route aligned to your walking direction');
+      if (s.fix.accuracy <= 20) {
+        const last = samples[samples.length - 1];
+        if (!last || Math.hypot(cam.x - last.cam.x, cam.z - last.cam.z) >= 1)
+          samples.push({ cam, gps });
+        if (samples.length > 40) samples.shift();
+        const pl = p;
+        const arTrack = samples.map((x) =>
+          rotateY({ x: x.cam.x - pl.x, z: x.cam.z - pl.z }, -pl.yaw),
+        );
+        const first = !calibratedRef.current;
+        const fit = fitYawFromTracks(
+          arTrack,
+          samples.map((x) => x.gps),
+          first ? 10 : 15,
+        );
+        if (fit && fit.rms < 6) {
+          const apply = first ? fit.delta : Math.abs(fit.delta) < 25 * DEG ? fit.delta * 0.3 : 0;
+          if (apply) p = rotateAbout(p, cam, apply);
+          if (first) {
+            calibratedRef.current = true;
+            setCalibrated(true);
+            flash('Direction locked from your walk');
           }
-          walkStart = { cam, gps };
+          samples.splice(0, Math.max(0, samples.length - 5)); // next fit uses the new walk
         }
       }
 
@@ -197,7 +240,10 @@ export default function ArNavigator() {
       next = { ...computePlacement(cam, yaw, 0, user), yaw };
       setHeadingSource('manual (no compass)');
     }
-    const floorY = ground ? ground[1] : arCamera.position[1] - 1.4;
+    const st = useArStore.getState();
+    const floorY = st.planeFloorY ?? (ground ? ground[1] : arCamera.position[1] - 1.4);
+    calibratedRef.current = false;
+    setCalibrated(false);
     setAr({ placement: next, floorY });
   }, [engine, navRoute, ground, setAr, flash]);
 
@@ -257,8 +303,15 @@ export default function ArNavigator() {
     );
   }
 
-  const bearing = nav ? nav.destinationBearing / DEG : 0;
-  const showDirection = !!nav && !!placement && !nav.arrived && Math.abs(bearing) > 35;
+  // where the ROUTE is relative to where you face (not the straight line to a far destination)
+  const pose = session.poseRef.current;
+  let bearing = 0;
+  if (engine && nav && pose && !nav.arrived) {
+    const ahead = engine.geometry.pointAt(nav.progressMeters + 8);
+    bearing =
+      relativeBearing({ position: { x: pose.x, z: pose.z }, heading: pose.yaw }, ahead) / DEG;
+  }
+  const showDirection = !!nav && !!placement && !nav.arrived && Math.abs(bearing) > 40;
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
@@ -283,6 +336,13 @@ export default function ArNavigator() {
             />
           )}
         </View>
+        {!!placement && (
+          <Pill
+            tone={calibrated ? 'ok' : 'warn'}
+            text={calibrated ? 'Direction locked' : 'Walk ~15 m straight to lock the direction'}
+          />
+        )}
+        {!!rerouteStatus && <Pill tone="warn" text={rerouteStatus} />}
         {!!toast && <Pill tone="warn" text={toast} />}
       </View>
 
@@ -323,10 +383,9 @@ export default function ArNavigator() {
             }}
           >
             <AppText variant="label-md">
-              {Math.abs(bearing) > 120
-                ? 'Destination behind you'
-                : `Destination ${bearing > 0 ? 'right' : 'left'}`}{' '}
-              · {formatDistance(nav!.destinationDistance)}
+              {Math.abs(bearing) > 140
+                ? 'Turn around — the path is behind you'
+                : `The path is to your ${bearing > 0 ? 'right' : 'left'}`}
             </AppText>
           </View>
         </View>
@@ -349,7 +408,7 @@ export default function ArNavigator() {
             }}
           >
             <AppText variant="title-sm">
-              {ground ? 'Ground detected' : 'Point your phone at the ground'}
+              {ground || planeFloorY != null ? 'Ground detected' : 'Point your phone at the ground'}
             </AppText>
             <AppText variant="body-sm" color="muted">
               {ground
