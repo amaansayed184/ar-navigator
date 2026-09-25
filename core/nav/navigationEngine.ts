@@ -131,7 +131,7 @@ export class NavigationEngine {
     // street-scale thresholds; demo routes are sized to the room/corridor they are placed in.
     const defaults =
       route.source === 'geo'
-        ? { arrivalRadius: 5, announceDistance: 20, offRouteThreshold: 15 }
+        ? { arrivalRadius: 12, announceDistance: 20, offRouteThreshold: 15 } // 12 m: phone GPS is ±5–10 m
         : {
             arrivalRadius: clamp(total * 0.06, 0.4, 1.5),
             announceDistance: clamp(total * 0.25, 1, 8),

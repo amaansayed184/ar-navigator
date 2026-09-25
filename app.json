@@ -65,9 +65,7 @@
         "@reactvision/react-viro",
         {
           "android": {
-            "xRMode": [
-              "AR"
-            ]
+            "xRMode": ["AR"]
           },
           "ios": {
             "cameraUsagePermission": "The camera shows the navigation arrows in augmented reality."

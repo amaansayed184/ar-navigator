@@ -65,7 +65,7 @@ describe('geo route building', () => {
     expect(fromUser.geoOrigin).toEqual(user);
     expect(fromUser.points).toHaveLength(5);
     const e = new NavigationEngine(route);
-    expect(e.options.arrivalRadius).toBe(5);
+    expect(e.options.arrivalRadius).toBe(12);
     const s = e.update({ position: { x: 0, z: -10 }, heading: 0 });
     expect(s.instruction.then).toBe('Then turn right');
   });

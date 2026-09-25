@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { NavigationEngine, type NavState } from '@/core/nav/navigationEngine';
+import { PoseFilter } from '@/core/nav/poseFilter';
 import { streetAt, type StepAnchor } from '@/core/nav/streetNames';
 import { routeFromLatLngs, toLocal } from '@/core/route/geo';
 import type { NavRoute, Vec2 } from '@/core/route/types';
-import { useLocationStore } from '@/store/locationStore';
+import { useLocationStore, type Fix } from '@/store/locationStore';
 import type { Place, WalkingRoute } from '@/types/navigation';
 
 export type HeadingSource = 'compass' | 'movement' | 'route' | 'simulated';
@@ -19,7 +20,6 @@ export interface LivePose {
 }
 
 const WALK_SPEED = 1.4; // m/s for the simulated walk
-const DEG = Math.PI / 180;
 
 function yawOf(dir: Vec2): number {
   return Math.atan2(-dir.x, -dir.z);
@@ -63,34 +63,59 @@ export function useNavigationSession(
   useEffect(() => {
     if (!engine || !navRoute?.geoOrigin || simulate || external) return;
     const origin = navRoute.geoOrigin;
+    const g = engine.geometry;
     engine.reset(); // e.g. coming back from the simulated walk
-    let lastMove: Vec2 | null = null;
-    let courseYaw: number | null = null;
+    const filter = new PoseFilter();
+    let lastFix: Fix | null = null;
+    let lastHeading: number | null = null;
+    let lastNavAt = 0;
+
+    const publish = (now: number) => {
+      const pos = filter.position;
+      if (!pos) return;
+      const h = filter.heading(now);
+      const yaw = h.source === 'none' ? yawOf(g.segmentDirection(0)) : h.yaw;
+      const state = engine.update({ position: pos, heading: yaw });
+      // Like Google Maps: while you're on the route, draw you ON the route (GPS wobble hidden).
+      const onRoute =
+        !state.offRoute && !state.arrived && state.instruction.maneuver !== 'to-start';
+      const shown = onRoute ? g.pointAt(state.progressMeters) : pos;
+      poseRef.current = {
+        x: shown.x,
+        z: shown.z,
+        yaw,
+        accuracy: lastFix?.accuracy ?? null,
+        simulated: false,
+      };
+      setHeadingSource(
+        h.source === 'course' ? 'movement' : h.source === 'compass' ? 'compass' : 'route',
+      );
+      setNav(state);
+      lastNavAt = now;
+    };
 
     const apply = (s: ReturnType<typeof useLocationStore.getState>) => {
-      if (!s.fix) return;
-      const pos = toLocal(s.fix, origin);
-      if (!lastMove) lastMove = pos;
-      else if (Math.hypot(pos.x - lastMove.x, pos.z - lastMove.z) > 3) {
-        // direction of travel — heading fallback when there is no compass (e.g. browsers)
-        courseYaw = yawOf({ x: pos.x - lastMove.x, z: pos.z - lastMove.z });
-        lastMove = pos;
+      const now = Date.now();
+      if (s.heading != null && s.heading !== lastHeading) {
+        lastHeading = s.heading;
+        filter.updateCompass(s.heading);
       }
-      let yaw: number;
-      let source: HeadingSource;
-      if (s.heading != null) {
-        yaw = -s.heading * DEG; // compass: clockwise from north → route yaw: CCW from -z (north)
-        source = 'compass';
-      } else if (courseYaw != null) {
-        yaw = courseYaw;
-        source = 'movement';
-      } else {
-        yaw = yawOf(engine.geometry.segmentDirection(0));
-        source = 'route';
+      if (s.fix && s.fix !== lastFix) {
+        lastFix = s.fix;
+        filter.updateFix(
+          toLocal(s.fix, origin),
+          s.fix.accuracy,
+          s.fix.time,
+          s.fix.speed,
+          s.fix.course,
+        );
+        publish(now);
+      } else if (now - lastNavAt > 250) {
+        // compass-only change: turn the view, refresh the HUD at most 4×/s
+        publish(now);
+      } else if (poseRef.current && filter.position) {
+        poseRef.current = { ...poseRef.current, yaw: filter.heading(now).yaw };
       }
-      poseRef.current = { x: pos.x, z: pos.z, yaw, accuracy: s.fix.accuracy, simulated: false };
-      setHeadingSource(source);
-      setNav(engine.update({ position: pos, heading: yaw }));
     };
 
     apply(useLocationStore.getState());

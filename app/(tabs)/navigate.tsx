@@ -1,13 +1,13 @@
 import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   ArrivalCard,
-  DestinationLabel,
+  DestinationLabelLayer,
   NavBottomCard,
   NavInstructionCard,
 } from '@/components/composed/NavHud';
@@ -73,7 +73,10 @@ export default function NavigateScreen() {
   });
 
   const [mode, setMode] = useState<CameraMode>('follow');
-  const [destScreen, setDestScreen] = useState<ScreenPoint | null>(null);
+  // The label follows the destination ~10×/s; it lives in its own component so those updates
+  // don't re-render this screen (and the whole 3D scene).
+  const labelSetter = useRef<(p: ScreenPoint) => void>(() => {});
+  const onDestinationScreen = useCallback((p: ScreenPoint) => labelSetter.current(p), []);
   const [status, setStatus] = useState<string | null>(null);
 
   // Full-screen while navigating: hide the tab bar (TabBar honours tabBarStyle.display = 'none').
@@ -160,18 +163,16 @@ export default function NavigateScreen() {
           accent={palette.primary}
           city={city}
           sky={city.sky}
-          onDestinationScreen={setDestScreen}
+          onDestinationScreen={onDestinationScreen}
         />
       </Canvas3D>
 
-      {destScreen?.visible && nav && !nav.arrived && (
-        <DestinationLabel
-          x={destScreen.x}
-          y={destScreen.y}
-          name={destination.name}
-          distance={nav.destinationDistance}
-        />
-      )}
+      <DestinationLabelLayer
+        register={(fn) => (labelSetter.current = fn)}
+        name={destination.name}
+        distance={nav?.destinationDistance ?? null}
+        hidden={!nav || nav.arrived}
+      />
 
       <View
         pointerEvents="box-none"
@@ -201,7 +202,8 @@ export default function NavigateScreen() {
             accuracy={loc.fix?.accuracy ?? null}
             headingSource={headingSource}
             simulate={simulate}
-            onToggleSimulate={() => setSimulate(!simulate)}
+            // browser only: there's no real GPS to walk with on a desktop. On phones you just walk.
+            onToggleSimulate={Platform.OS === 'web' ? () => setSimulate(!simulate) : undefined}
             mode={mode}
             onToggleMode={() => setMode(mode === 'follow' ? 'overview' : 'follow')}
             onEnd={endNavigation}

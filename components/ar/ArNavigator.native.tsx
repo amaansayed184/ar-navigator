@@ -28,6 +28,8 @@ import {
   computePlacement,
   gpsCorrection,
   rotateAbout,
+  rotateY,
+  yawCorrectionFromWalk,
   type RoutePlacement,
 } from '@/core/geo/geoAlign';
 import { toLocal } from '@/core/route/geo';
@@ -123,7 +125,7 @@ export default function ArNavigator() {
     });
   }, [engine, nav, destination, setAr]);
 
-  // ---- AR camera → route-frame pose (5 Hz) once the route is placed ----
+  // ---- AR camera → route-frame pose (10 Hz) once the route is placed ----
   useEffect(() => {
     if (!placement) return;
     const id = setInterval(() => {
@@ -132,22 +134,44 @@ export default function ArNavigator() {
       const yaw = yawFromVectors(arCamera.forward, arCamera.up);
       const pose = cameraToRoute({ x: arCamera.position[0], z: arCamera.position[2] }, yaw, p);
       pushPose(pose.x, pose.z, pose.yaw, useLocationStore.getState().fix?.accuracy ?? null);
-    }, 200);
+    }, 100);
     return () => clearInterval(id);
   }, [placement, pushPose]);
 
-  // ---- GPS drift correction while placed ----
+  // ---- keep the route glued to reality while walking ----
+  // 1) position: gently pull towards GPS (≤ 0.4 m per fix, so the route never visibly jumps)
+  // 2) direction: after ~15 m of walking, compare the AR-tracked walk with the GPS walk and
+  //    rotate the route by half the difference (fixes a bad compass reading at start)
   useEffect(() => {
     if (!placement || !navRoute?.geoOrigin) return;
     const origin = navRoute.geoOrigin;
+    let walkStart: { cam: { x: number; z: number }; gps: { x: number; z: number } } | null = null;
     return useLocationStore.subscribe((s, prev) => {
       if (!s.fix || s.fix === prev.fix) return;
-      const p = useArStore.getState().placement;
+      if (useArStore.getState().tracking !== 'normal') return; // AR pose unreliable → don't correct
+      let p = useArStore.getState().placement;
       if (!p) return;
+      const cam = { x: arCamera.position[0], z: arCamera.position[2] };
+      const gps = toLocal(s.fix, origin);
+
+      if (s.fix.accuracy <= 15) {
+        if (!walkStart) walkStart = { cam, gps };
+        const arDelta = rotateY({ x: cam.x - walkStart.cam.x, z: cam.z - walkStart.cam.z }, -p.yaw);
+        const gpsDelta = { x: gps.x - walkStart.gps.x, z: gps.z - walkStart.gps.z };
+        if (Math.hypot(arDelta.x, arDelta.z) >= 15) {
+          const delta = yawCorrectionFromWalk(arDelta, gpsDelta);
+          if (delta != null) {
+            p = rotateAbout(p, cam, delta * 0.5);
+            if (Math.abs(delta) > 3 * DEG) flash('Route aligned to your walking direction');
+          }
+          walkStart = { cam, gps };
+        }
+      }
+
       const yaw = yawFromVectors(arCamera.forward, arCamera.up);
-      const predicted = cameraToRoute({ x: arCamera.position[0], z: arCamera.position[2] }, yaw, p);
-      const shift = gpsCorrection(predicted, toLocal(s.fix, origin), s.fix.accuracy, p.yaw);
-      if (shift.x || shift.z) setAr({ placement: { ...p, x: p.x + shift.x, z: p.z + shift.z } });
+      const predicted = cameraToRoute(cam, yaw, p);
+      const shift = gpsCorrection(predicted, gps, s.fix.accuracy, p.yaw, 0.4);
+      setAr({ placement: { ...p, x: p.x + shift.x, z: p.z + shift.z } });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!placement, navRoute, setAr]);
@@ -329,7 +353,7 @@ export default function ArNavigator() {
             </AppText>
             <AppText variant="body-sm" color="muted">
               {ground
-                ? `Hold the phone up facing where you'll walk, then tap Start. The route to ${destination.name} is placed using GPS + compass.`
+                ? `Hold the phone up facing where you'll walk, then tap Start. It lines itself up more precisely after you walk ~15 m.`
                 : 'Move the phone slowly so the camera can find the floor or pavement.'}
             </AppText>
             <View className="flex-row gap-sm">

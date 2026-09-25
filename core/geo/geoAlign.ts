@@ -50,13 +50,15 @@ export function gpsCorrection(
   measured: Vec2,
   accuracy: number,
   routeYaw: number,
+  /** largest shift per fix (metres) — keep small in AR so the route doesn't visibly jump */
+  maxStep = 2,
 ): Vec2 {
   const ex = measured.x - predicted.x;
   const ez = measured.z - predicted.z;
   const err = Math.hypot(ex, ez);
   if (accuracy > 25 || err < Math.max(3, accuracy * 0.6)) return { x: 0, z: 0 };
   const gain = Math.min(0.25, 0.15 * (8 / Math.max(accuracy, 4)));
-  const step = Math.min(err * gain, 2) / err;
+  const step = Math.min(err * gain, maxStep) / err;
   // moving the user +e inside the route frame == moving the root -e in the world
   const w = rotateY({ x: ex * step, z: ez * step }, routeYaw);
   return { x: -w.x, z: -w.z };
@@ -71,4 +73,27 @@ export function rotateAbout(p: RoutePlacement, pivot: Vec2, delta: number): Rout
 /** Compass heading (clockwise from north) of the direction that route-frame yaw `yaw` points to. */
 export function routeYawToHeading(yaw: number): number {
   return -yaw;
+}
+
+/**
+ * Heading auto-alignment from walking. `arDelta` is how far the user walked according to AR
+ * tracking (converted into the route frame with the current placement); `gpsDelta` is the same walk
+ * according to GPS. If the route placement's yaw is off by δ, the two directions differ by δ.
+ * Returns δ (radians, add it to the placement yaw) or null when the walk is too short or the
+ * disagreement is implausible (GPS noise).
+ */
+export function yawCorrectionFromWalk(
+  arDelta: Vec2,
+  gpsDelta: Vec2,
+  minDistance = 12,
+): number | null {
+  const la = Math.hypot(arDelta.x, arDelta.z);
+  const lg = Math.hypot(gpsDelta.x, gpsDelta.z);
+  if (la < minDistance || lg < minDistance) return null;
+  // both measure the same walk — wildly different lengths means one of them is wrong
+  if (lg / la > 1.8 || la / lg > 1.8) return null;
+  const yawA = Math.atan2(-arDelta.x, -arDelta.z);
+  const yawG = Math.atan2(-gpsDelta.x, -gpsDelta.z);
+  const delta = Math.atan2(Math.sin(yawA - yawG), Math.cos(yawA - yawG));
+  return Math.abs(delta) > Math.PI / 3 ? null : delta;
 }

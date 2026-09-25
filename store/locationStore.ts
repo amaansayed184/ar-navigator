@@ -6,6 +6,10 @@ export interface Fix {
   /** metres (68% confidence) */
   accuracy: number;
   time: number;
+  /** m/s from the GPS chip, null if unknown */
+  speed: number | null;
+  /** direction of travel from the GPS chip, degrees clockwise from north, null if unknown */
+  course: number | null;
 }
 
 export type LocationPermission = 'unknown' | 'granted' | 'denied';

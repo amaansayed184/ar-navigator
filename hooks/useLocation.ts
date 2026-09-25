@@ -1,11 +1,13 @@
 import * as Location from 'expo-location';
 import { useCallback, useEffect } from 'react';
 import { Platform } from 'react-native';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useLocationStore } from '@/store/locationStore';
 
 let subscriptions: { remove(): void }[] = [];
 let starting = false;
+let lastHeadingAt = 0;
 
 /** Asks for permission (shows the OS prompt when needed) and starts GPS + compass watchers once. */
 export async function startLocationTracking(): Promise<void> {
@@ -39,6 +41,9 @@ export async function startLocationTracking(): Promise<void> {
               lng: pos.coords.longitude,
               accuracy: pos.coords.accuracy ?? 50,
               time: pos.timestamp,
+              speed: pos.coords.speed != null && pos.coords.speed >= 0 ? pos.coords.speed : null,
+              course:
+                pos.coords.heading != null && pos.coords.heading >= 0 ? pos.coords.heading : null,
             },
             error: null,
           }),
@@ -49,12 +54,16 @@ export async function startLocationTracking(): Promise<void> {
     if (Platform.OS !== 'web') {
       try {
         subscriptions.push(
-          await Location.watchHeadingAsync((h) =>
-            set({
-              heading: h.trueHeading >= 0 ? h.trueHeading : h.magHeading,
-              headingAccuracy: h.accuracy,
-            }),
-          ),
+          await Location.watchHeadingAsync((h) => {
+            // the sensor fires dozens of times a second; only publish meaningful changes (≤ 10 Hz)
+            const heading = h.trueHeading >= 0 ? h.trueHeading : h.magHeading;
+            const now = Date.now();
+            const prev = useLocationStore.getState().heading;
+            const delta = prev == null ? 360 : Math.abs(((heading - prev + 540) % 360) - 180);
+            if (now - lastHeadingAt < 100 || delta < 1) return;
+            lastHeadingAt = now;
+            set({ heading, headingAccuracy: h.accuracy });
+          }),
         );
       } catch {
         // no magnetometer — navigation still works, heading falls back to direction of travel
@@ -72,9 +81,15 @@ export function stopLocationTracking(): void {
   subscriptions = [];
 }
 
-/** Starts tracking while the calling screen is mounted; returns the live location state + a retry. */
+/**
+ * Starts tracking while the calling screen is mounted; returns GPS state + a retry.
+ * Deliberately does NOT subscribe to the compass (it changes many times a second) — code that needs
+ * the heading reads `useLocationStore.getState().heading` or subscribes itself.
+ */
 export function useLocation() {
-  const state = useLocationStore();
+  const state = useLocationStore(
+    useShallow((s) => ({ permission: s.permission, fix: s.fix, error: s.error })),
+  );
   useEffect(() => {
     void startLocationTracking();
   }, []);

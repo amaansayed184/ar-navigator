@@ -12,7 +12,7 @@ import {
   type ViroCameraARHitTest,
   type ViroCameraTransform,
 } from '@reactvision/react-viro';
-import { useRef } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import { RAD2DEG } from '@/core/geo/arFrame';
 import type { RouteGeometry } from '@/core/route/geometry';
@@ -41,6 +41,12 @@ ViroMaterials.createMaterials({
     blendMode: 'Alpha',
   },
   arTurn: { diffuseColor: '#f59e0b', lightingModel: 'Constant', cullMode: 'None' },
+  arGuide: {
+    diffuseColor: 'rgba(245, 158, 11, 0.92)',
+    lightingModel: 'Constant',
+    cullMode: 'None',
+    blendMode: 'Alpha',
+  },
   arDest: { diffuseColor: '#ef4444', lightingModel: 'Blinn', cullMode: 'None' },
   arDestRing: {
     diffuseColor: 'rgba(239, 68, 68, 0.6)',
@@ -90,22 +96,11 @@ const RING_INNER = circle(0.65, 32);
 
 const yawDeg = (dx: number, dz: number) => Math.atan2(-dx, -dz) * RAD2DEG;
 
-/** Route ribbon (segment quads + joint discs), arrows and the next-turn sign, in route-frame coords. */
-function RouteTrack({
-  g,
-  progress,
-  nextVertex,
-  arrived,
-}: {
-  g: RouteGeometry;
-  progress: number;
-  nextVertex: number;
-  arrived: boolean;
-}) {
+/** Continuous ribbon on the ground (segment quads + joint discs). Re-renders only per metre of progress. */
+const Ribbon = memo(function Ribbon({ g, progress }: { g: RouteGeometry; progress: number }) {
   const from = progress - VIEW_BEHIND;
   const to = progress + VIEW_AHEAD;
   const items: React.ReactNode[] = [];
-
   for (let i = 0; i < g.segmentCount; i++) {
     const s0 = g.cumulative[i]!;
     const s1 = g.cumulative[i + 1]!;
@@ -142,56 +137,116 @@ function RouteTrack({
       );
     }
   }
+  return <>{items}</>;
+});
 
-  // white arrows every 3 m on the stretch ahead
-  if (!arrived) {
-    for (
-      let d = Math.max(0, Math.ceil(progress / 3) * 3 + 2);
-      d < Math.min(g.total - 1, progress + 36);
-      d += 3
-    ) {
-      const p = g.pointAt(d);
-      const dir = g.directionAt(d);
-      items.push(
-        <ViroNode
-          key={`arrow-${d}`}
-          position={[p.x, 0.04, p.z]}
-          rotation={[0, yawDeg(dir.x, dir.z), 0]}
-        >
-          <ViroPolygon
-            vertices={FLAT_ARROW}
-            holes={[]}
-            rotation={[-90, 0, 0]}
-            materials={['arArrow']}
-          />
-        </ViroNode>,
-      );
-    }
+const FLOW_SPACING = 2.5; // metres between flowing chevrons
+const FLOW_PERIOD = 1.2; // seconds for a chevron to travel one spacing
 
-    // floating sign over the next real turn (≥ 20°), facing the approaching user
-    for (let i = Math.max(1, nextVertex); i < g.points.length - 1; i++) {
-      const angle = g.turnAngleAt(i);
-      if (Math.abs(angle) < (20 * Math.PI) / 180) continue;
-      if (g.cumulative[i]! - progress > 60) break;
-      const inc = g.segmentDirection(i - 1);
-      const p = g.points[i]!;
-      items.push(
-        <ViroNode
-          key={`sign-${i}`}
-          position={[p.x, 1.8, p.z]}
-          rotation={[0, yawDeg(inc.x, inc.z), 0]}
-        >
-          <ViroPolygon
-            vertices={SIGN_ARROW}
-            holes={[]}
-            scale={[1.4, 1.4, 1.4]}
-            rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
-            materials={['arTurn']}
-          />
-        </ViroNode>,
-      );
-      break;
-    }
+/** 0..1 looping phase, ticking at ~15 Hz — drives all AR guide animations. */
+function usePhase(periodSeconds: number): number {
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const id = setInterval(() => setT((Date.now() - start) / 1000), 66);
+    return () => clearInterval(id);
+  }, []);
+  return (t / periodSeconds) % 1;
+}
+
+/**
+ * Animated guidance: chevrons flowing forward along the path, a big floating guide arrow a few metres
+ * ahead pointing the way, and a pulsing sign over the next turn.
+ */
+function Guides({
+  g,
+  progress,
+  nextVertex,
+}: {
+  g: RouteGeometry;
+  progress: number;
+  nextVertex: number;
+}) {
+  const phase = usePhase(FLOW_PERIOD);
+  const wave = Math.sin(phase * Math.PI * 2);
+  const items: React.ReactNode[] = [];
+
+  // flowing chevrons: slots every FLOW_SPACING metres, all sliding forward together
+  const first = Math.floor(progress / FLOW_SPACING) * FLOW_SPACING;
+  for (let k = 0; k < 14; k++) {
+    const d = first + (k + phase) * FLOW_SPACING;
+    if (d < progress + 1 || d > g.total - 1) continue;
+    const ahead = d - progress;
+    // fade in near the user, fade out in the distance → reads as a stream, not static marks
+    const opacity = Math.min(1, (ahead - 1) / 2) * Math.min(1, (30 - ahead) / 8);
+    if (opacity <= 0.02) continue;
+    const p = g.pointAt(d);
+    const dir = g.directionAt(d);
+    items.push(
+      <ViroNode
+        key={`flow-${k}`}
+        position={[p.x, 0.04, p.z]}
+        rotation={[0, yawDeg(dir.x, dir.z), 0]}
+        opacity={opacity}
+      >
+        <ViroPolygon
+          vertices={FLAT_ARROW}
+          holes={[]}
+          rotation={[-90, 0, 0]}
+          materials={['arArrow']}
+        />
+      </ViroNode>,
+    );
+  }
+
+  // big floating guide arrow ~4 m ahead at chest height, pointing along the upcoming path
+  const at = Math.min(progress + 4, g.total - 0.5);
+  const from = g.pointAt(at - 1.5);
+  const to = g.pointAt(Math.min(at + 3, g.total));
+  const gp = g.pointAt(at);
+  if (Math.hypot(to.x - from.x, to.z - from.z) > 0.2) {
+    items.push(
+      <ViroNode
+        key="guide"
+        position={[gp.x, 0.95 + wave * 0.07, gp.z]}
+        rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}
+      >
+        {/* tilted up towards the viewer so it reads as an arrow from eye height */}
+        <ViroPolygon
+          vertices={FLAT_ARROW}
+          holes={[]}
+          rotation={[-50, 0, 0]}
+          scale={[1.7, 1.7, 1.7]}
+          materials={['arGuide']}
+        />
+      </ViroNode>,
+    );
+  }
+
+  // pulsing sign over the next real turn (≥ 20°), facing the approaching user
+  for (let i = Math.max(1, nextVertex); i < g.points.length - 1; i++) {
+    const angle = g.turnAngleAt(i);
+    if (Math.abs(angle) < (20 * Math.PI) / 180) continue;
+    if (g.cumulative[i]! - progress > 60) break;
+    const inc = g.segmentDirection(i - 1);
+    const p = g.points[i]!;
+    const pulse = 1.4 * (1 + 0.08 * wave);
+    items.push(
+      <ViroNode
+        key={`sign-${i}`}
+        position={[p.x, 1.8 + wave * 0.1, p.z]}
+        rotation={[0, yawDeg(inc.x, inc.z), 0]}
+      >
+        <ViroPolygon
+          vertices={SIGN_ARROW}
+          holes={[]}
+          scale={[pulse, pulse, pulse]}
+          rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
+          materials={['arTurn']}
+        />
+      </ViroNode>,
+    );
+    break;
   }
   return <>{items}</>;
 }
@@ -300,12 +355,10 @@ export function ArScene() {
           position={[placement.x, floorY, placement.z]}
           rotation={[0, placement.yaw * RAD2DEG, 0]}
         >
-          <RouteTrack
-            g={render.geometry}
-            progress={render.progress}
-            nextVertex={render.nextVertex}
-            arrived={render.arrived}
-          />
+          <Ribbon g={render.geometry} progress={Math.round(render.progress)} />
+          {!render.arrived && (
+            <Guides g={render.geometry} progress={render.progress} nextVertex={render.nextVertex} />
+          )}
           <Destination x={end.x} z={end.z} name={render.destName} distance={render.destDistance} />
         </ViroNode>
       )}

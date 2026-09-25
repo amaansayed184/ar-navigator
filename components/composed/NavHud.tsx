@@ -7,6 +7,7 @@ import {
   IconPlayerStop,
   IconX,
 } from '@tabler/icons-react-native';
+import { useEffect, useState } from 'react';
 import { Pressable, View, useWindowDimensions } from 'react-native';
 
 import { AppButton } from '@/components/primitives/AppButton';
@@ -161,6 +162,38 @@ export function DestinationLabel({
       </View>
     </View>
   );
+}
+
+/**
+ * Holds the destination label's screen position in its own state. The 3D scene pushes positions
+ * through `register`'s setter, so only this small component re-renders.
+ */
+export function DestinationLabelLayer({
+  register,
+  name,
+  distance,
+  hidden,
+}: {
+  register: (setter: (p: { x: number; y: number; visible: boolean }) => void) => void;
+  name: string;
+  distance: number | null;
+  hidden: boolean;
+}) {
+  const [point, setPoint] = useState<{ x: number; y: number; visible: boolean } | null>(null);
+  useEffect(() => {
+    register((p) =>
+      setPoint((prev) =>
+        prev &&
+        prev.visible === p.visible &&
+        Math.abs(prev.x - p.x) < 1 &&
+        Math.abs(prev.y - p.y) < 1
+          ? prev
+          : p,
+      ),
+    );
+  }, [register]);
+  if (hidden || !point?.visible || distance == null) return null;
+  return <DestinationLabel x={point.x} y={point.y} name={name} distance={distance} />;
 }
 
 const HEADING_LABEL: Record<HeadingSource, string> = {
