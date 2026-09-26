@@ -1,26 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
-import { fitYawFromTracks, floorFromPlanes } from './arCalibration';
+import { fitYawFromTracks, groundFromHits } from './arCalibration';
 import { rotateY } from './geoAlign';
 
 const DEG = Math.PI / 180;
 
-describe('floorFromPlanes', () => {
-  it('picks the large plane at floor height, ignoring tables and ceilings', () => {
-    const cameraY = 0; // phone height
-    const floor = floorFromPlanes(
+describe('groundFromHits', () => {
+  it('prefers planes at floor height, ignoring table tops and ceilings', () => {
+    const floor = groundFromHits(
       [
-        { y: -0.4, area: 1 }, // table top, too high
-        { y: 2.5, area: 20 }, // ceiling
-        { y: -1.45, area: 12 }, // pavement
-        { y: -1.5, area: 0.3 }, // small patch
+        { y: -0.3, plane: true }, // table top, too high
+        { y: 2.5, plane: true }, // ceiling
+        { y: -1.45, plane: true }, // pavement
+        { y: -1.1, plane: false }, // stray feature point
       ],
-      cameraY,
+      0,
     );
     expect(floor).toBeCloseTo(-1.45);
   });
-  it('returns null when nothing plausible was detected', () => {
-    expect(floorFromPlanes([{ y: -0.2, area: 5 }], 0)).toBeNull();
+  it('uses the median feature point when no plane is known yet', () => {
+    const hits = [-1.38, -1.42, -0.9, -1.4, -2.0].map((y) => ({ y, plane: false }));
+    expect(groundFromHits(hits, 0)).toBeCloseTo(-1.4);
+  });
+  it('returns null when nothing plausible was hit', () => {
+    expect(groundFromHits([{ y: -0.2, plane: true }], 0)).toBeNull();
   });
 });
 

@@ -1,21 +1,23 @@
 import type { Vec2 } from '../route/types';
 
-export interface PlaneSample {
-  /** world height of the plane */
+export interface GroundHit {
+  /** world height of the hit */
   y: number;
-  /** plane area in m² (0 if unknown) */
-  area: number;
+  /** true for a detected plane (reliable), false for a single feature point (noisy but instant) */
+  plane: boolean;
 }
 
 /**
- * Picks the floor from AR-detected horizontal planes: planes 0.6–2.4 m below the phone are
- * plausible ground (table tops and ceilings are excluded); bigger planes win, then lower ones.
+ * Ground height from AR hit tests aimed at the ground a couple of metres ahead. Only hits 0.5–2.2 m
+ * below the phone count (no table tops, car roofs or ceilings). Planes win over feature points;
+ * the median rejects stray points on kerbs or bags.
  */
-export function floorFromPlanes(planes: PlaneSample[], cameraY: number): number | null {
-  const plausible = planes.filter((p) => p.y <= cameraY - 0.6 && p.y >= cameraY - 2.4);
-  if (!plausible.length) return null;
-  plausible.sort((a, b) => b.area - a.area || a.y - b.y);
-  return plausible[0]!.y;
+export function groundFromHits(hits: GroundHit[], cameraY: number): number | null {
+  const plausible = hits.filter((h) => h.y <= cameraY - 0.5 && h.y >= cameraY - 2.2);
+  const planes = plausible.filter((h) => h.plane);
+  const pick = (planes.length ? planes : plausible).map((h) => h.y).sort((a, b) => a - b);
+  if (!pick.length) return null;
+  return pick[Math.floor(pick.length / 2)]!;
 }
 
 export interface YawFit {

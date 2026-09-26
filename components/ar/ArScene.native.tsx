@@ -10,14 +10,13 @@ import {
   ViroSphere,
   ViroText,
   ViroTrackingStateConstants,
-  type ViroAnchor,
 } from '@reactvision/react-viro';
 import { memo, useEffect, useRef } from 'react';
 
-import { floorFromPlanes } from '@/core/geo/arCalibration';
+import { groundFromHits } from '@/core/geo/arCalibration';
 import { RAD2DEG } from '@/core/geo/arFrame';
 import type { RouteGeometry } from '@/core/route/geometry';
-import { arCamera, arPlanes, useArStore, type Vec3 } from '@/store/arStore';
+import { arCamera, useArStore, type Vec3 } from '@/store/arStore';
 
 /*
  * Performance notes (AR was laggy):
@@ -92,7 +91,7 @@ ViroAnimations.registerAnimations({
 });
 
 const RIBBON_WIDTH = 1.0; // metres — a footpath-sized track
-const VIEW_AHEAD = 45; // draw only the nearby stretch; far segments can't be grounded reliably
+const VIEW_AHEAD = 30; // only the nearby stretch: far parts can't sit on the ground (slopes, drift)
 
 // 2D shapes (polygon plane: x right, y "up" before the node rotation lays them on the ground)
 const FLAT_ARROW: [number, number][] = [
@@ -349,42 +348,55 @@ export function ArScene() {
     return () => clearInterval(id);
   }, []);
 
-  // before "Start": ray-test where the phone points (4 Hz) → ground reticle
+  // Ground probe (~3 Hz, before AND during navigation). The ray is aimed ~35° below the horizon
+  // (or along the camera when it already points further down), so it reaches the pavement ~2 m
+  // ahead even while the phone is held upright to walk. Feature points count too — they appear
+  // within a second on most surfaces, long before ARCore reports a full plane.
   useEffect(() => {
-    if (placement) return;
     let busy = false;
+    let eye: number | null = null;
     const id = setInterval(async () => {
       if (busy || !sceneRef.current || !arCamera.updatedAt) return;
       busy = true;
       try {
-        const raw = await sceneRef.current.performARHitTestWithRay(arCamera.forward);
+        const [fx, fy, fz] = arCamera.forward;
+        const h = Math.hypot(fx, fz) || 1;
+        const ray = fy < -0.57 ? [fx, fy, fz] : [(fx / h) * 1.43, -1, (fz / h) * 1.43];
+        const raw = await sceneRef.current.performARHitTestWithRay(ray);
         const results = (
           Array.isArray(raw) ? raw : ((raw as { results?: unknown[] })?.results ?? [])
         ) as HitResult[];
-        const hit = results.find((r) => r.type !== 'FeaturePoint' && r.transform?.position);
-        set({ ground: hit ? (hit.transform!.position as Vec3) : null });
+        const camY = arCamera.position[1];
+        const y = groundFromHits(
+          results
+            .filter((r) => r.transform?.position)
+            .map((r) => ({ y: r.transform!.position![1]!, plane: r.type !== 'FeaturePoint' })),
+          camY,
+        );
+        const st = useArStore.getState();
+        if (y == null) {
+          if (!st.placement && st.ground) set({ ground: null });
+          return;
+        }
+        // phone height above the ground, smoothed (hand bobbing / raising the phone averages out)
+        eye = eye == null ? camY - y : eye + (camY - y - eye) * 0.3;
+        const patch: Partial<typeof st> = {};
+        if (Math.abs(st.eyeHeight - eye) > 0.02) patch.eyeHeight = eye;
+        if (!st.placement) {
+          // reticle where the ray meets the ground
+          const t = (camY - y) / -ray[1]!;
+          const [cx, , cz] = arCamera.position;
+          patch.ground = [cx + ray[0]! * t, y, cz + ray[2]! * t];
+        }
+        if (Object.keys(patch).length) set(patch);
       } catch {
         // ignore
       } finally {
         busy = false;
       }
-    }, 250);
+    }, 300);
     return () => clearInterval(id);
-  }, [placement, set]);
-
-  // ARCore/ARKit horizontal planes → most plausible floor height (pavement/road below the phone)
-  const onPlane = (a: ViroAnchor) => {
-    if (a.type !== 'plane' || (a.alignment && !String(a.alignment).startsWith('Horizontal')))
-      return;
-    if (a.alignment === 'HorizontalDownward') return; // ceilings
-    const y = a.position[1] + (a.center?.[1] ?? 0);
-    arPlanes.set(a.anchorId, { y, area: (a.width ?? 0) * (a.height ?? 0) });
-    const floor = floorFromPlanes([...arPlanes.values()], arCamera.position[1]);
-    if (floor != null && floor !== useArStore.getState().planeFloorY) set({ planeFloorY: floor });
-  };
-  const onPlaneRemoved = (a?: ViroAnchor) => {
-    if (a) arPlanes.delete(a.anchorId);
-  };
+  }, [set]);
 
   const onTracking = (state: number) => {
     const tracking =
@@ -404,9 +416,6 @@ export function ArScene() {
     <ViroARScene
       ref={sceneRef as never}
       onTrackingUpdated={onTracking}
-      onAnchorFound={onPlane}
-      onAnchorUpdated={onPlane}
-      onAnchorRemoved={onPlaneRemoved}
       anchorDetectionTypes={['PlanesHorizontal']}
     >
       <ViroAmbientLight color="#ffffff" intensity={800} />

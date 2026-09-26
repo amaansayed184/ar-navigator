@@ -20,8 +20,8 @@ interface ArState {
   tracking: TrackingQuality;
   /** latest detected ground point at the screen centre (reticle), AR world coordinates */
   ground: Vec3 | null;
-  /** floor height from ARCore/ARKit horizontal planes (null until one is detected) */
-  planeFloorY: number | null;
+  /** phone height above the ground, measured by ground hit tests (default: chest height) */
+  eyeHeight: number;
   /** route-frame → AR-world transform (null until the user taps "Start navigation") */
   placement: RoutePlacement | null;
   floorY: number;
@@ -32,7 +32,7 @@ interface ArState {
 export const useArStore = create<ArState>((set) => ({
   tracking: 'unavailable',
   ground: null,
-  planeFloorY: null,
+  eyeHeight: 1.4,
   placement: null,
   floorY: -1.4,
   render: null,
@@ -40,12 +40,9 @@ export const useArStore = create<ArState>((set) => ({
 }));
 
 /**
- * Latest AR camera pose. Updated every frame by the Viro scene; kept outside React state on
- * purpose (60 Hz) — readers poll it.
+ * Latest AR camera pose, polled from the Viro scene at 10 Hz; kept outside React state on
+ * purpose — readers poll it.
  */
-/** Detected horizontal planes (id → height + area), fed by the Viro scene's anchor events. */
-export const arPlanes = new Map<string, { y: number; area: number }>();
-
 export const arCamera = {
   position: [0, 0, 0] as Vec3,
   forward: [0, 0, -1] as Vec3,

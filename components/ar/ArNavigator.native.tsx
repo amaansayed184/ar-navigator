@@ -12,7 +12,7 @@ import {
   IconRotateClockwise,
 } from '@tabler/icons-react-native';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -52,6 +52,11 @@ type HeadingSource = 'compass' | 'manual (no compass)';
 const DEG = Math.PI / 180;
 /** Stable object — a new one each render would make Viro re-mount/re-diff the scene. */
 const AR_SCENE = { scene: ArScene };
+
+/** The camera view never needs to re-render with the HUD (it reads its data from the AR store). */
+const ArView = memo(function ArView() {
+  return <ViroARSceneNavigator initialScene={AR_SCENE} autofocus style={{ flex: 1 }} />;
+});
 
 /**
  * Version 2 — camera AR navigation (ViroReact: ARCore / ARKit).
@@ -133,14 +138,6 @@ export default function ArNavigator() {
     setAr({ placement: { x: w.x, z: w.z, yaw: p.yaw } });
   }, [navRoute, setAr]);
 
-  // follow ARCore's floor estimate as it improves (only small steps — never jump through the ground)
-  const planeFloorY = useArStore((s) => s.planeFloorY);
-  useEffect(() => {
-    const st = useArStore.getState();
-    if (!st.placement || planeFloorY == null) return;
-    if (Math.abs(planeFloorY - st.floorY) < 1.2) setAr({ floorY: planeFloorY });
-  }, [planeFloorY, setAr]);
-
   // ---- data for the Viro scene ----
   useEffect(() => {
     if (!engine || !destination) return;
@@ -156,18 +153,27 @@ export default function ArNavigator() {
     });
   }, [engine, nav, destination, setAr]);
 
-  // ---- AR camera → route-frame pose (10 Hz) once the route is placed ----
+  // ---- AR camera → route-frame pose (5 Hz) once the route is placed ----
+  // Also keeps the path on the ground: floor = (smoothed) phone height − measured eye height, so it
+  // follows slopes, steps and tracking drift instead of staying at the height it had at "Start".
+  const placed = !!placement;
   useEffect(() => {
-    if (!placement) return;
+    if (!placed) return;
+    let camY = arCamera.position[1];
     const id = setInterval(() => {
-      const p = useArStore.getState().placement;
+      const st = useArStore.getState();
+      const p = st.placement;
       if (!p) return;
+      camY += (arCamera.position[1] - camY) * 0.15; // ~1.5 s: ignores hand bobbing
+      const target = camY - st.eyeHeight;
+      const diff = target - st.floorY;
+      if (Math.abs(diff) > 0.03) setAr({ floorY: st.floorY + Math.max(-0.1, Math.min(0.1, diff)) });
       const yaw = yawFromVectors(arCamera.forward, arCamera.up);
       const pose = cameraToRoute({ x: arCamera.position[0], z: arCamera.position[2] }, yaw, p);
       pushPose(pose.x, pose.z, pose.yaw, useLocationStore.getState().fix?.accuracy ?? null);
     }, 200);
     return () => clearInterval(id);
-  }, [placement, pushPose]);
+  }, [placed, pushPose, setAr]);
 
   // ---- keep the route glued to reality while walking ----
   // Direction: the compass at "Start" is only a first guess (phones held upright near cars and
@@ -242,8 +248,7 @@ export default function ArNavigator() {
       next = { ...computePlacement(cam, yaw, 0, user), yaw };
       setHeadingSource('manual (no compass)');
     }
-    const st = useArStore.getState();
-    const floorY = st.planeFloorY ?? (ground ? ground[1] : arCamera.position[1] - 1.4);
+    const floorY = ground ? ground[1] : arCamera.position[1] - useArStore.getState().eyeHeight;
     calibratedRef.current = false;
     setCalibrated(false);
     setAr({ placement: next, floorY });
@@ -317,7 +322,7 @@ export default function ArNavigator() {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <ViroARSceneNavigator initialScene={AR_SCENE} autofocus style={{ flex: 1 }} />
+      <ArView />
 
       {/* top: instruction + status */}
       <View
@@ -409,13 +414,11 @@ export default function ArNavigator() {
               borderColor: palette.outline,
             }}
           >
-            <AppText variant="title-sm">
-              {ground || planeFloorY != null ? 'Ground detected' : 'Point your phone at the ground'}
-            </AppText>
+            <AppText variant="title-sm">{ground ? 'Ground found' : 'Finding the ground…'}</AppText>
             <AppText variant="body-sm" color="muted">
               {ground
                 ? `Hold the phone up facing where you'll walk, then tap Start. It lines itself up more precisely after you walk ~15 m.`
-                : 'Move the phone slowly so the camera can find the floor or pavement.'}
+                : 'Hold the phone at chest height, tilted a little down. You can start right away — the path settles onto the ground as you walk.'}
             </AppText>
             <View className="flex-row gap-sm">
               <AppButton
@@ -424,7 +427,7 @@ export default function ArNavigator() {
                 disabled={!engine || !loc.fix}
                 style={{ flex: 1 }}
               >
-                {ground ? 'Start navigation' : 'Start anyway'}
+                Start navigation
               </AppButton>
               <AppButton variant="secondary" onPress={exit}>
                 Cancel

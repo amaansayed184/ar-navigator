@@ -56,6 +56,7 @@ export function useNavigationSession(
 
   const poseRef = useRef<LivePose | null>(null);
   const [nav, setNav] = useState<NavState | null>(null);
+  const lastPushed = useRef<{ nav: NavState; at: number } | null>(null);
   const [simulate, setSimulate] = useState(false);
   const [headingSource, setHeadingSource] = useState<HeadingSource>('route');
 
@@ -128,7 +129,24 @@ export function useNavigationSession(
       if (!engine) return;
       poseRef.current = { x, z, yaw, accuracy, simulated: false };
       setHeadingSource('compass');
-      setNav(engine.update({ position: { x, z }, heading: yaw }));
+      const state = engine.update({ position: { x, z }, heading: yaw });
+      // Re-render the screen only when something visible changed (or twice a second for the
+      // "path is to your left" hint) — the AR view stays smooth while the HUD keeps up.
+      const now = Date.now();
+      const prev = lastPushed.current;
+      if (
+        prev &&
+        now - prev.at < 500 &&
+        !state.waypointReached &&
+        state.arrived === prev.nav.arrived &&
+        state.offRoute === prev.nav.offRoute &&
+        state.segmentIndex === prev.nav.segmentIndex &&
+        state.instruction.maneuver === prev.nav.instruction.maneuver &&
+        Math.abs(state.progressMeters - prev.nav.progressMeters) < 0.5
+      )
+        return;
+      lastPushed.current = { nav: state, at: now };
+      setNav(state);
     },
     [engine],
   );
