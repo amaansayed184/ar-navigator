@@ -50,6 +50,8 @@ type Support = 'checking' | 'ok' | 'unsupported' | 'no-camera';
 type HeadingSource = 'compass' | 'manual (no compass)';
 
 const DEG = Math.PI / 180;
+/** Stable object — a new one each render would make Viro re-mount/re-diff the scene. */
+const AR_SCENE = { scene: ArScene };
 
 /**
  * Version 2 — camera AR navigation (ViroReact: ARCore / ARKit).
@@ -163,7 +165,7 @@ export default function ArNavigator() {
       const yaw = yawFromVectors(arCamera.forward, arCamera.up);
       const pose = cameraToRoute({ x: arCamera.position[0], z: arCamera.position[2] }, yaw, p);
       pushPose(pose.x, pose.z, pose.yaw, useLocationStore.getState().fix?.accuracy ?? null);
-    }, 100);
+    }, 200);
     return () => clearInterval(id);
   }, [placement, pushPose]);
 
@@ -315,7 +317,7 @@ export default function ArNavigator() {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <ViroARSceneNavigator initialScene={{ scene: ArScene }} autofocus style={{ flex: 1 }} />
+      <ViroARSceneNavigator initialScene={AR_SCENE} autofocus style={{ flex: 1 }} />
 
       {/* top: instruction + status */}
       <View

@@ -1,5 +1,6 @@
 import {
   ViroAmbientLight,
+  ViroAnimations,
   ViroARScene,
   ViroBox,
   ViroMaterials,
@@ -10,27 +11,26 @@ import {
   ViroText,
   ViroTrackingStateConstants,
   type ViroAnchor,
-  type ViroCameraARHitTest,
-  type ViroCameraTransform,
 } from '@reactvision/react-viro';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef } from 'react';
 
+import { floorFromPlanes } from '@/core/geo/arCalibration';
 import { RAD2DEG } from '@/core/geo/arFrame';
 import type { RouteGeometry } from '@/core/route/geometry';
-import { floorFromPlanes } from '@/core/geo/arCalibration';
-import { arCamera, arPlanes, useArStore } from '@/store/arStore';
+import { arCamera, arPlanes, useArStore, type Vec3 } from '@/store/arStore';
+
+/*
+ * Performance notes (AR was laggy):
+ *  - no per-frame JS events: the camera pose is polled at 10 Hz and the ground ray-tested at 4 Hz;
+ *  - every animation (flowing chevrons, guide-arrow bob, turn-sign pulse) runs natively via
+ *    ViroAnimations — React never re-renders to animate;
+ *  - route pieces re-render only when progress moves by a whole step (quantised props + memo).
+ */
 
 const AMBER = 'rgba(245, 158, 11, 0.78)';
 ViroMaterials.createMaterials({
   arRoute: {
     diffuseColor: AMBER,
-    lightingModel: 'Constant',
-    cullMode: 'None',
-    blendMode: 'Alpha',
-    writesToDepthBuffer: false,
-  },
-  arRouteDone: {
-    diffuseColor: 'rgba(148, 163, 184, 0.35)',
     lightingModel: 'Constant',
     cullMode: 'None',
     blendMode: 'Alpha',
@@ -44,7 +44,7 @@ ViroMaterials.createMaterials({
   },
   arTurn: { diffuseColor: '#f59e0b', lightingModel: 'Constant', cullMode: 'None' },
   arGuide: {
-    diffuseColor: 'rgba(245, 158, 11, 0.92)',
+    diffuseColor: 'rgba(245, 158, 11, 0.9)',
     lightingModel: 'Constant',
     cullMode: 'None',
     blendMode: 'Alpha',
@@ -64,10 +64,35 @@ ViroMaterials.createMaterials({
   },
 });
 
-const RIBBON_WIDTH = 1.2; // metres — a footpath-sized track
-// draw only the nearby stretch: far segments can't be grounded reliably and would float across walls
-const VIEW_BEHIND = 5;
-const VIEW_AHEAD = 45;
+const FLOW_SPACING = 2.5; // metres between flowing chevrons (= distance each travels per loop)
+
+// Relative (+= / -=) chains that return to the start each loop, so looping never drifts.
+ViroAnimations.registerAnimations({
+  flowMove: {
+    properties: { positionZ: `-=${FLOW_SPACING}`, opacity: 0.15 },
+    duration: 1400,
+    easing: 'Linear',
+  },
+  flowReset: { properties: { positionZ: `+=${FLOW_SPACING}`, opacity: 1 }, duration: 0 },
+  flow: [['flowMove', 'flowReset']] as never,
+  bobUp: { properties: { positionY: '+=0.06' }, duration: 800, easing: 'EaseInEaseOut' },
+  bobDown: { properties: { positionY: '-=0.06' }, duration: 800, easing: 'EaseInEaseOut' },
+  bob: [['bobUp', 'bobDown']] as never,
+  pulseUp: {
+    properties: { scaleX: '*=1.12', scaleY: '*=1.12', scaleZ: '*=1.12' },
+    duration: 600,
+    easing: 'EaseInEaseOut',
+  },
+  pulseDown: {
+    properties: { scaleX: '/=1.12', scaleY: '/=1.12', scaleZ: '/=1.12' },
+    duration: 600,
+    easing: 'EaseInEaseOut',
+  },
+  pulse: [['pulseUp', 'pulseDown']] as never,
+});
+
+const RIBBON_WIDTH = 1.0; // metres — a footpath-sized track
+const VIEW_AHEAD = 45; // draw only the nearby stretch; far segments can't be grounded reliably
 
 // 2D shapes (polygon plane: x right, y "up" before the node rotation lays them on the ground)
 const FLAT_ARROW: [number, number][] = [
@@ -96,23 +121,27 @@ const circle = (r: number, n = 20): [number, number][] =>
 const DISC = circle(RIBBON_WIDTH / 2);
 const RING_OUTER = circle(0.9, 32);
 const RING_INNER = circle(0.65, 32);
+const RETICLE = circle(0.25, 24);
+const RETICLE_HOLE = circle(0.18, 24);
 
 const yawDeg = (dx: number, dz: number) => Math.atan2(-dx, -dz) * RAD2DEG;
+const FLOW = { name: 'flow', run: true, loop: true };
+const BOB = { name: 'bob', run: true, loop: true };
+const PULSE = { name: 'pulse', run: true, loop: true };
 
-/** Continuous ribbon on the ground (segment quads + joint discs). Re-renders only per metre of progress. */
-const Ribbon = memo(function Ribbon({ g, progress }: { g: RouteGeometry; progress: number }) {
-  const from = progress - VIEW_BEHIND;
-  const to = progress + VIEW_AHEAD;
+/**
+ * The path from your feet onwards: the part behind you is removed, so the track shrinks from the
+ * back as you walk. `from` is quantised to 0.5 m, so this re-renders ~3×/s while walking.
+ */
+const Ribbon = memo(function Ribbon({ g, from }: { g: RouteGeometry; from: number }) {
+  const to = Math.min(g.total, from + VIEW_AHEAD);
   const items: React.ReactNode[] = [];
   for (let i = 0; i < g.segmentCount; i++) {
-    const s0 = g.cumulative[i]!;
-    const s1 = g.cumulative[i + 1]!;
-    if (s1 < from || s0 > to) continue;
-    const a = g.points[i]!;
-    const b = g.points[i + 1]!;
-    const len = g.segmentLengths[i]!;
-    if (len < 0.05) continue;
-    const done = s1 < progress;
+    const s0 = Math.max(g.cumulative[i]!, from);
+    const s1 = Math.min(g.cumulative[i + 1]!, to);
+    if (s1 - s0 < 0.05) continue;
+    const a = g.pointAt(s0);
+    const b = g.pointAt(s1);
     items.push(
       <ViroNode
         key={`seg-${i}`}
@@ -121,13 +150,14 @@ const Ribbon = memo(function Ribbon({ g, progress }: { g: RouteGeometry; progres
       >
         <ViroQuad
           width={RIBBON_WIDTH}
-          height={len}
+          height={s1 - s0}
           rotation={[-90, 0, 0]}
-          materials={[done ? 'arRouteDone' : 'arRoute']}
+          materials={['arRoute']}
         />
       </ViroNode>,
     );
-    if (i > 0) {
+    // round joint where a new segment starts (fills the gap at turns)
+    if (g.cumulative[i]! >= from) {
       items.push(
         <ViroPolygon
           key={`joint-${i}`}
@@ -135,7 +165,7 @@ const Ribbon = memo(function Ribbon({ g, progress }: { g: RouteGeometry; progres
           holes={[]}
           position={[a.x, 0.021, a.z]}
           rotation={[-90, 0, 0]}
-          materials={[done ? 'arRouteDone' : 'arRoute']}
+          materials={['arRoute']}
         />,
       );
     }
@@ -143,118 +173,102 @@ const Ribbon = memo(function Ribbon({ g, progress }: { g: RouteGeometry; progres
   return <>{items}</>;
 });
 
-const FLOW_SPACING = 2.5; // metres between flowing chevrons
-const FLOW_PERIOD = 1.2; // seconds for a chevron to travel one spacing
-
-/** 0..1 looping phase, ticking at ~15 Hz — drives all AR guide animations. */
-function usePhase(periodSeconds: number): number {
-  const [t, setT] = useState(0);
-  useEffect(() => {
-    const start = Date.now();
-    const id = setInterval(() => setT((Date.now() - start) / 1000), 66);
-    return () => clearInterval(id);
-  }, []);
-  return (t / periodSeconds) % 1;
-}
-
 /**
- * Animated guidance: chevrons flowing forward along the path, a big floating guide arrow a few metres
- * ahead pointing the way, and a pulsing sign over the next turn.
+ * Flowing chevrons: fixed slots every FLOW_SPACING m ahead of you, each natively animated one slot
+ * forward while fading, looping — reads as a stream along the path. Slots change every 2.5 m.
  */
-function Guides({
-  g,
-  progress,
-  nextVertex,
-}: {
-  g: RouteGeometry;
-  progress: number;
-  nextVertex: number;
-}) {
-  const phase = usePhase(FLOW_PERIOD);
-  const wave = Math.sin(phase * Math.PI * 2);
+const Chevrons = memo(function Chevrons({ g, slot }: { g: RouteGeometry; slot: number }) {
   const items: React.ReactNode[] = [];
-
-  // flowing chevrons: slots every FLOW_SPACING metres, all sliding forward together
-  const first = Math.floor(progress / FLOW_SPACING) * FLOW_SPACING;
-  for (let k = 0; k < 14; k++) {
-    const d = first + (k + phase) * FLOW_SPACING;
-    if (d < progress + 1 || d > g.total - 1) continue;
-    const ahead = d - progress;
-    // fade in near the user, fade out in the distance → reads as a stream, not static marks
-    const opacity = Math.min(1, (ahead - 1) / 2) * Math.min(1, (30 - ahead) / 8);
-    if (opacity <= 0.02) continue;
+  for (let k = 1; k <= 10; k++) {
+    const d = (slot + k) * FLOW_SPACING;
+    if (d + FLOW_SPACING > g.total) break;
+    // keep each chevron's travel on one straight segment so it never cuts a corner
+    const seg = g.segmentAt(d);
+    if (d + FLOW_SPACING > g.cumulative[seg + 1]! + 0.01) continue;
     const p = g.pointAt(d);
-    const dir = g.directionAt(d);
+    const dir = g.segmentDirection(seg);
     items.push(
       <ViroNode
-        key={`flow-${k}`}
+        key={`chev-${d}`}
         position={[p.x, 0.04, p.z]}
         rotation={[0, yawDeg(dir.x, dir.z), 0]}
-        opacity={opacity}
       >
-        <ViroPolygon
-          vertices={FLAT_ARROW}
-          holes={[]}
-          rotation={[-90, 0, 0]}
-          materials={['arArrow']}
-        />
+        <ViroNode animation={FLOW}>
+          <ViroPolygon
+            vertices={FLAT_ARROW}
+            holes={[]}
+            rotation={[-90, 0, 0]}
+            scale={[0.8, 0.8, 0.8]}
+            materials={['arArrow']}
+          />
+        </ViroNode>
       </ViroNode>,
     );
   }
+  return <>{items}</>;
+});
 
-  // big floating guide arrow ~4 m ahead at chest height, pointing along the upcoming path
-  const at = Math.min(progress + 4, g.total - 0.5);
-  const from = g.pointAt(at - 1.5);
-  const to = g.pointAt(Math.min(at + 3, g.total));
-  const gp = g.pointAt(at);
-  if (Math.hypot(to.x - from.x, to.z - from.z) > 0.2) {
-    items.push(
-      <ViroNode
-        key="guide"
-        position={[gp.x, 0.95 + wave * 0.07, gp.z]}
-        rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}
-      >
+/** Small floating arrow ~3.5 m ahead at knee–waist height, pointing along the upcoming path. */
+const GuideArrow = memo(function GuideArrow({ g, at }: { g: RouteGeometry; at: number }) {
+  const s = Math.min(at, g.total - 0.5);
+  const from = g.pointAt(s - 1.5);
+  const to = g.pointAt(Math.min(s + 3, g.total));
+  if (Math.hypot(to.x - from.x, to.z - from.z) < 0.2) return null;
+  const p = g.pointAt(s);
+  return (
+    <ViroNode position={[p.x, 0.7, p.z]} rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}>
+      <ViroNode animation={BOB}>
         {/* tilted up towards the viewer so it reads as an arrow from eye height */}
         <ViroPolygon
           vertices={FLAT_ARROW}
           holes={[]}
           rotation={[-50, 0, 0]}
-          scale={[1.7, 1.7, 1.7]}
+          scale={[0.8, 0.8, 0.8]}
           materials={['arGuide']}
         />
-      </ViroNode>,
-    );
-  }
+      </ViroNode>
+    </ViroNode>
+  );
+});
 
-  // pulsing sign over the next real turn (≥ 20°), facing the approaching user
+/** Pulsing sign over the next real turn (≥ 20°), facing the approaching user. */
+const TurnSign = memo(function TurnSign({
+  g,
+  nextVertex,
+  near,
+}: {
+  g: RouteGeometry;
+  nextVertex: number;
+  near: number;
+}) {
   for (let i = Math.max(1, nextVertex); i < g.points.length - 1; i++) {
     const angle = g.turnAngleAt(i);
     if (Math.abs(angle) < (20 * Math.PI) / 180) continue;
-    if (g.cumulative[i]! - progress > 60) break;
+    if (g.cumulative[i]! - near > 40) return null;
     const inc = g.segmentDirection(i - 1);
     const p = g.points[i]!;
-    const pulse = 1.4 * (1 + 0.08 * wave);
-    items.push(
+    return (
       <ViroNode
         key={`sign-${i}`}
-        position={[p.x, 1.8 + wave * 0.1, p.z]}
+        position={[p.x, 1.6, p.z]}
         rotation={[0, yawDeg(inc.x, inc.z), 0]}
       >
-        <ViroPolygon
-          vertices={SIGN_ARROW}
-          holes={[]}
-          scale={[pulse, pulse, pulse]}
-          rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
-          materials={['arTurn']}
-        />
-      </ViroNode>,
+        <ViroNode animation={PULSE}>
+          <ViroPolygon
+            vertices={SIGN_ARROW}
+            holes={[]}
+            scale={[1.1, 1.1, 1.1]}
+            rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
+            materials={['arTurn']}
+          />
+        </ViroNode>
+      </ViroNode>
     );
-    break;
   }
-  return <>{items}</>;
-}
+  return null;
+});
 
-function Destination({
+const Destination = memo(function Destination({
   x,
   z,
   name,
@@ -281,7 +295,9 @@ function Destination({
         length={0.06}
         materials={['arDest']}
       />
-      <ViroSphere position={[0, 1.95, 0]} radius={0.3} materials={['arDest']} />
+      <ViroNode position={[0, 1.95, 0]} animation={BOB}>
+        <ViroSphere radius={0.3} materials={['arDest']} />
+      </ViroNode>
       <ViroText
         text={`${name}\n${distance}`}
         position={[0, 2.7, 0]}
@@ -294,7 +310,14 @@ function Destination({
       />
     </ViroNode>
   );
-}
+});
+
+type SceneHandle = {
+  getCameraOrientationAsync: () => Promise<{ position: number[]; forward: number[]; up: number[] }>;
+  performARHitTestWithRay: (ray: number[]) => Promise<unknown>;
+};
+
+type HitResult = { type?: string; transform?: { position?: number[] } };
 
 /** Root AR scene (rendered by ViroARSceneNavigator). */
 export function ArScene() {
@@ -303,23 +326,51 @@ export function ArScene() {
   const floorY = useArStore((s) => s.floorY);
   const ground = useArStore((s) => s.ground);
   const set = useArStore((s) => s.set);
-  const lastGround = useRef(0);
+  const sceneRef = useRef<SceneHandle | null>(null);
 
-  const onCamera = (t: ViroCameraTransform) => {
-    arCamera.position = t.position as [number, number, number];
-    arCamera.forward = t.forward as [number, number, number];
-    arCamera.up = t.up as [number, number, number];
-    arCamera.updatedAt = Date.now();
-  };
+  // camera pose at 10 Hz (instead of a native→JS event every frame)
+  useEffect(() => {
+    let busy = false;
+    const id = setInterval(async () => {
+      if (busy || !sceneRef.current) return;
+      busy = true;
+      try {
+        const o = await sceneRef.current.getCameraOrientationAsync();
+        arCamera.position = o.position as Vec3;
+        arCamera.forward = o.forward as Vec3;
+        arCamera.up = o.up as Vec3;
+        arCamera.updatedAt = Date.now();
+      } catch {
+        // scene not ready yet
+      } finally {
+        busy = false;
+      }
+    }, 100);
+    return () => clearInterval(id);
+  }, []);
 
-  // continuous hit test at the screen centre → ground reticle / floor height (throttled to 5 Hz)
-  const onHit = (e: ViroCameraARHitTest) => {
-    const now = Date.now();
-    if (now - lastGround.current < 200) return;
-    lastGround.current = now;
-    const hit = e.hitTestResults.find((r) => r.type !== 'FeaturePoint') ?? null;
-    set({ ground: hit ? (hit.transform.position as [number, number, number]) : null });
-  };
+  // before "Start": ray-test where the phone points (4 Hz) → ground reticle
+  useEffect(() => {
+    if (placement) return;
+    let busy = false;
+    const id = setInterval(async () => {
+      if (busy || !sceneRef.current || !arCamera.updatedAt) return;
+      busy = true;
+      try {
+        const raw = await sceneRef.current.performARHitTestWithRay(arCamera.forward);
+        const results = (
+          Array.isArray(raw) ? raw : ((raw as { results?: unknown[] })?.results ?? [])
+        ) as HitResult[];
+        const hit = results.find((r) => r.type !== 'FeaturePoint' && r.transform?.position);
+        set({ ground: hit ? (hit.transform!.position as Vec3) : null });
+      } catch {
+        // ignore
+      } finally {
+        busy = false;
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [placement, set]);
 
   // ARCore/ARKit horizontal planes → most plausible floor height (pavement/road below the phone)
   const onPlane = (a: ViroAnchor) => {
@@ -336,22 +387,22 @@ export function ArScene() {
   };
 
   const onTracking = (state: number) => {
-    set({
-      tracking:
-        state === ViroTrackingStateConstants.TRACKING_NORMAL
-          ? 'normal'
-          : state === ViroTrackingStateConstants.TRACKING_LIMITED
-            ? 'limited'
-            : 'unavailable',
-    });
+    const tracking =
+      state === ViroTrackingStateConstants.TRACKING_NORMAL
+        ? 'normal'
+        : state === ViroTrackingStateConstants.TRACKING_LIMITED
+          ? 'limited'
+          : 'unavailable';
+    if (tracking !== useArStore.getState().tracking) set({ tracking });
   };
 
-  const end = render ? render.geometry.points[render.geometry.points.length - 1]! : null;
+  const g = render?.geometry;
+  const end = g ? g.points[g.points.length - 1]! : null;
+  const progress = render?.progress ?? 0;
 
   return (
     <ViroARScene
-      onCameraTransformUpdate={onCamera}
-      onCameraARHitTest={placement ? undefined : onHit}
+      ref={sceneRef as never}
       onTrackingUpdated={onTracking}
       onAnchorFound={onPlane}
       onAnchorUpdated={onPlane}
@@ -362,22 +413,26 @@ export function ArScene() {
 
       {!placement && ground && (
         <ViroPolygon
-          vertices={circle(0.25, 24)}
-          holes={[circle(0.18, 24)]}
+          vertices={RETICLE}
+          holes={[RETICLE_HOLE]}
           position={[ground[0], ground[1] + 0.01, ground[2]]}
           rotation={[-90, 0, 0]}
           materials={['arReticle']}
         />
       )}
 
-      {placement && render && end && (
+      {placement && render && g && end && (
         <ViroNode
           position={[placement.x, floorY, placement.z]}
           rotation={[0, placement.yaw * RAD2DEG, 0]}
         >
-          <Ribbon g={render.geometry} progress={Math.round(render.progress)} />
+          <Ribbon g={g} from={Math.floor(progress * 2) / 2} />
           {!render.arrived && (
-            <Guides g={render.geometry} progress={render.progress} nextVertex={render.nextVertex} />
+            <>
+              <Chevrons g={g} slot={Math.floor(progress / FLOW_SPACING)} />
+              <GuideArrow g={g} at={Math.round((progress + 3.5) * 2) / 2} />
+              <TurnSign g={g} nextVertex={render.nextVertex} near={Math.round(progress)} />
+            </>
           )}
           <Destination x={end.x} z={end.z} name={render.destName} distance={render.destDistance} />
         </ViroNode>
