@@ -207,26 +207,15 @@ const Chevrons = memo(function Chevrons({ g, slot }: { g: RouteGeometry; slot: n
   return <>{items}</>;
 });
 
-/**
- * Small floating arrow ~3.5 m ahead, pointing along the upcoming path: at knee–waist height over
- * the ground path, or at eye level when there is no trusted ground (then it is the main guide).
- */
-const GuideArrow = memo(function GuideArrow({
-  g,
-  at,
-  height,
-}: {
-  g: RouteGeometry;
-  at: number;
-  height: number;
-}) {
+/** Small floating arrow ~3.5 m ahead at knee–waist height, pointing along the upcoming path. */
+const GuideArrow = memo(function GuideArrow({ g, at }: { g: RouteGeometry; at: number }) {
   const s = Math.min(at, g.total - 0.5);
   const from = g.pointAt(s - 1.5);
   const to = g.pointAt(Math.min(s + 3, g.total));
   if (Math.hypot(to.x - from.x, to.z - from.z) < 0.2) return null;
   const p = g.pointAt(s);
   return (
-    <ViroNode position={[p.x, height, p.z]} rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}>
+    <ViroNode position={[p.x, 0.7, p.z]} rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}>
       <ViroNode animation={BOB}>
         {/* tilted up towards the viewer so it reads as an arrow from eye height */}
         <ViroPolygon
@@ -336,13 +325,14 @@ export function ArScene() {
   const floorY = useArStore((s) => s.floorY);
   const ground = useArStore((s) => s.ground);
   const set = useArStore((s) => s.set);
-  const groundTrusted = useArStore((s) => s.groundTrusted);
-  const eyeLevel = useArStore((s) => Math.round((s.eyeHeight - 0.3) * 10) / 10);
   const sceneRef = useRef<SceneHandle | null>(null);
 
   // camera pose at 10 Hz (instead of a native→JS event every frame)
+  const trackingEvent = useRef<'normal' | 'limited' | 'unavailable'>('normal');
   useEffect(() => {
     let busy = false;
+    let lastPose = [0, 0, 0, 0, 0];
+    let lastMovedAt = 0;
     const id = setInterval(async () => {
       if (busy || !sceneRef.current) return;
       busy = true;
@@ -352,6 +342,24 @@ export function ArScene() {
         arCamera.forward = o.forward as Vec3;
         arCamera.up = o.up as Vec3;
         arCamera.updatedAt = Date.now();
+        // Tracking state from the pose itself: the tracking event isn't reliable on every Android
+        // build (it stayed "unavailable" while tracking worked). A pose that moves = tracking.
+        const moved =
+          Math.abs(o.position[0]! - lastPose[0]) +
+            Math.abs(o.position[1]! - lastPose[1]) +
+            Math.abs(o.position[2]! - lastPose[2]) +
+            Math.abs(o.forward[0]! - lastPose[3]) +
+            Math.abs(o.forward[2]! - lastPose[4]) >
+          1e-5;
+        lastPose = [o.position[0]!, o.position[1]!, o.position[2]!, o.forward[0]!, o.forward[2]!];
+        if (moved) lastMovedAt = Date.now();
+        const alive = Date.now() - lastMovedAt < 1500;
+        const tracking = !alive
+          ? 'unavailable'
+          : trackingEvent.current === 'limited'
+            ? 'limited'
+            : 'normal';
+        if (tracking !== useArStore.getState().tracking) set({ tracking });
       } catch {
         // scene not ready yet
       } finally {
@@ -359,7 +367,7 @@ export function ArScene() {
       }
     }, 100);
     return () => clearInterval(id);
-  }, []);
+  }, [set]);
 
   // Ground probe (~3 Hz, before AND during navigation). The ray is aimed ~35° below the horizon
   // (or along the camera when it already points further down), so it reaches the pavement ~2 m
@@ -419,7 +427,7 @@ export function ArScene() {
         : state === ViroTrackingStateConstants.TRACKING_LIMITED
           ? 'limited'
           : 'unavailable';
-    if (tracking !== useArStore.getState().tracking) set({ tracking });
+    trackingEvent.current = tracking; // only used to show "limited"; see the camera poll
   };
 
   const g = render?.geometry;
@@ -449,17 +457,12 @@ export function ArScene() {
           position={[placement.x, floorY, placement.z]}
           rotation={[0, placement.yaw * RAD2DEG, 0]}
         >
-          {/* the ground path only when the ground height is known (Google terrain), otherwise it
-              would float — then the guide arrow floats at eye level instead */}
-          {groundTrusted && <Ribbon g={g} from={Math.floor(progress * 2) / 2} />}
+          {/* floor height: Google terrain data when available, else the ground probe */}
+          <Ribbon g={g} from={Math.floor(progress * 2) / 2} />
           {!render.arrived && (
             <>
-              {groundTrusted && <Chevrons g={g} slot={Math.floor(progress / FLOW_SPACING)} />}
-              <GuideArrow
-                g={g}
-                at={Math.round((progress + 3.5) * 2) / 2}
-                height={groundTrusted ? 0.7 : eyeLevel}
-              />
+              <Chevrons g={g} slot={Math.floor(progress / FLOW_SPACING)} />
+              <GuideArrow g={g} at={Math.round((progress + 3.5) * 2) / 2} />
               <TurnSign g={g} nextVertex={render.nextVertex} near={Math.round(progress)} />
             </>
           )}

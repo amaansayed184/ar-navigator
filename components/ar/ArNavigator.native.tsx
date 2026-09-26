@@ -209,13 +209,21 @@ export default function ArNavigator() {
       const r = await api.getCameraGeospatialPose().catch(() => null);
       if (stopped) return;
       const pose = r?.success ? r.pose : undefined;
-      if (!pose) return setGeo({ status: 'locating', accuracy: null, yawAccuracy: null });
+      if (!pose) {
+        return setGeo({
+          status: 'locating',
+          accuracy: null,
+          yawAccuracy: null,
+          error: r?.error ? r.error.slice(0, 60) : null,
+        });
+      }
       const yawAcc = pose.orientationYawAccuracy ?? pose.headingAccuracy;
       const quality = geoQuality(pose.horizontalAccuracy, yawAcc);
       setGeo({
         status: quality,
         accuracy: Math.round(pose.horizontalAccuracy),
         yawAccuracy: Math.round(yawAcc),
+        error: null,
       });
       if (quality !== 'good' || useArStore.getState().tracking !== 'normal') return;
 
@@ -286,13 +294,14 @@ export default function ArNavigator() {
       const api = arSession.navigator;
       if (!api) return later(() => void start(), 300);
       try {
+        // Note: Viro's setup check looks for `com.google.android.geo.API_KEY`, but its plugin (and
+        // the ARCore session) use `com.google.android.ar.API_KEY` — so `apiKeyConfigured` is
+        // wrongly false. Only device support is checked; a real key problem shows up as pose errors.
         const st = await api.getGeospatialSetupStatus();
-        if (!st.apiKeyConfigured || !st.geospatialSupported) {
+        if (!st.geospatialSupported) {
           return setGeo({
             status: 'unavailable',
-            error: !st.apiKeyConfigured
-              ? 'no ARCore key in this build'
-              : (st.error ?? 'not supported on this phone'),
+            error: st.error ?? 'not supported on this phone',
           });
         }
         api.setGeospatialModeEnabled(true);
@@ -544,7 +553,7 @@ export default function ArNavigator() {
                 geo.status === 'good'
                   ? `Google positioning ±${geo.accuracy} m`
                   : geo.status === 'locating'
-                    ? `Google positioning: locating…${geo.accuracy != null ? ` ±${geo.accuracy} m` : ''}`
+                    ? `Google positioning: locating…${geo.accuracy != null ? ` ±${geo.accuracy} m` : ''}${geo.error ? ` (${geo.error})` : ''}`
                     : `Google positioning off (${geo.error})`
               }
             />
