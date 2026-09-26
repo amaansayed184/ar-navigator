@@ -207,15 +207,26 @@ const Chevrons = memo(function Chevrons({ g, slot }: { g: RouteGeometry; slot: n
   return <>{items}</>;
 });
 
-/** Small floating arrow ~3.5 m ahead at knee–waist height, pointing along the upcoming path. */
-const GuideArrow = memo(function GuideArrow({ g, at }: { g: RouteGeometry; at: number }) {
+/**
+ * Small floating arrow ~3.5 m ahead, pointing along the upcoming path: at knee–waist height over
+ * the ground path, or at eye level when there is no trusted ground (then it is the main guide).
+ */
+const GuideArrow = memo(function GuideArrow({
+  g,
+  at,
+  height,
+}: {
+  g: RouteGeometry;
+  at: number;
+  height: number;
+}) {
   const s = Math.min(at, g.total - 0.5);
   const from = g.pointAt(s - 1.5);
   const to = g.pointAt(Math.min(s + 3, g.total));
   if (Math.hypot(to.x - from.x, to.z - from.z) < 0.2) return null;
   const p = g.pointAt(s);
   return (
-    <ViroNode position={[p.x, 0.7, p.z]} rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}>
+    <ViroNode position={[p.x, height, p.z]} rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}>
       <ViroNode animation={BOB}>
         {/* tilted up towards the viewer so it reads as an arrow from eye height */}
         <ViroPolygon
@@ -325,6 +336,8 @@ export function ArScene() {
   const floorY = useArStore((s) => s.floorY);
   const ground = useArStore((s) => s.ground);
   const set = useArStore((s) => s.set);
+  const groundTrusted = useArStore((s) => s.groundTrusted);
+  const eyeLevel = useArStore((s) => Math.round((s.eyeHeight - 0.3) * 10) / 10);
   const sceneRef = useRef<SceneHandle | null>(null);
 
   // camera pose at 10 Hz (instead of a native→JS event every frame)
@@ -381,7 +394,8 @@ export function ArScene() {
         // phone height above the ground, smoothed (hand bobbing / raising the phone averages out)
         eye = eye == null ? camY - y : eye + (camY - y - eye) * 0.3;
         const patch: Partial<typeof st> = {};
-        if (Math.abs(st.eyeHeight - eye) > 0.02) patch.eyeHeight = eye;
+        // Google terrain data wins once available; until then the probe estimates the eye height
+        if (!st.groundTrusted && Math.abs(st.eyeHeight - eye) > 0.02) patch.eyeHeight = eye;
         if (!st.placement) {
           // reticle where the ray meets the ground
           const t = (camY - y) / -ray[1]!;
@@ -435,11 +449,17 @@ export function ArScene() {
           position={[placement.x, floorY, placement.z]}
           rotation={[0, placement.yaw * RAD2DEG, 0]}
         >
-          <Ribbon g={g} from={Math.floor(progress * 2) / 2} />
+          {/* the ground path only when the ground height is known (Google terrain), otherwise it
+              would float — then the guide arrow floats at eye level instead */}
+          {groundTrusted && <Ribbon g={g} from={Math.floor(progress * 2) / 2} />}
           {!render.arrived && (
             <>
-              <Chevrons g={g} slot={Math.floor(progress / FLOW_SPACING)} />
-              <GuideArrow g={g} at={Math.round((progress + 3.5) * 2) / 2} />
+              {groundTrusted && <Chevrons g={g} slot={Math.floor(progress / FLOW_SPACING)} />}
+              <GuideArrow
+                g={g}
+                at={Math.round((progress + 3.5) * 2) / 2}
+                height={groundTrusted ? 0.7 : eyeLevel}
+              />
               <TurnSign g={g} nextVertex={render.nextVertex} near={Math.round(progress)} />
             </>
           )}

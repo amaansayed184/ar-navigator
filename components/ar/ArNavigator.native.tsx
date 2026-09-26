@@ -39,7 +39,13 @@ import { useAutoReroute } from '@/hooks/useAutoReroute';
 import { useLocation } from '@/hooks/useLocation';
 import { useNavigationSession } from '@/hooks/useNavigationSession';
 import { useWalkingRoute } from '@/hooks/useRoute';
-import { arCamera, useArStore } from '@/store/arStore';
+import {
+  angleDiff,
+  blendPlacement,
+  geoQuality,
+  headingFromEusQuaternion,
+} from '@/core/geo/geospatial';
+import { arCamera, arSession, useArStore, type GeoApi, type GeoState } from '@/store/arStore';
 import { useLocationStore } from '@/store/locationStore';
 import { useNavStore } from '@/store/navStore';
 import { formatDistance } from '@/utils/format';
@@ -47,7 +53,7 @@ import { formatDistance } from '@/utils/format';
 import { ArScene } from './ArScene.native';
 
 type Support = 'checking' | 'ok' | 'unsupported' | 'no-camera';
-type HeadingSource = 'compass' | 'manual (no compass)';
+type HeadingSource = 'compass' | 'manual (no compass)' | 'Google positioning';
 
 const DEG = Math.PI / 180;
 /** Stable object — a new one each render would make Viro re-mount/re-diff the scene. */
@@ -55,13 +61,31 @@ const AR_SCENE = { scene: ArScene };
 
 /** The camera view never needs to re-render with the HUD (it reads its data from the AR store). */
 const ArView = memo(function ArView() {
-  return <ViroARSceneNavigator initialScene={AR_SCENE} autofocus style={{ flex: 1 }} />;
+  return (
+    <ViroARSceneNavigator
+      ref={(r) => {
+        arSession.navigator =
+          (r as unknown as { arSceneNavigator?: GeoApi } | null)?.arSceneNavigator ?? null;
+      }}
+      provider="arcore"
+      initialScene={AR_SCENE}
+      autofocus
+      style={{ flex: 1 }}
+    />
+  );
+});
+
+const cameraSnapshot = () => ({
+  x: arCamera.position[0],
+  z: arCamera.position[2],
+  yaw: yawFromVectors(arCamera.forward, arCamera.up),
 });
 
 /**
  * Version 2 — camera AR navigation (ViroReact: ARCore / ARKit).
- * Real: camera, 6-DoF tracking, ground detection. Route placed with GPS (position) + compass (north);
- * afterwards the AR tracker moves you along it precisely and GPS nudges out long-term drift.
+ * Best case: Google ARCore Geospatial (camera matched against Street View) gives position + heading
+ * to ~1–3 m / a few degrees and the ground height from terrain data. Otherwise the route is placed
+ * with GPS (position) + compass (north) and refined from the walk; the AR tracker moves you along it.
  */
 export default function ArNavigator() {
   const router = useRouter();
@@ -120,7 +144,172 @@ export default function ArNavigator() {
   }, [support, navigation]);
 
   // reset AR state when the screen goes away
-  useEffect(() => () => setAr({ placement: null, ground: null, render: null }), [setAr]);
+  useEffect(
+    () => () =>
+      setAr({
+        placement: null,
+        ground: null,
+        render: null,
+        groundTrusted: false,
+        geo: { status: 'off', accuracy: null, yawAccuracy: null, error: null },
+      }),
+    [setAr],
+  );
+
+  // ---- Google Geospatial: camera matched against Street View → precise position + heading ----
+  const geo = useArStore((s) => s.geo);
+  const geoFix = useRef<{
+    lat: number;
+    lng: number;
+    heading: number;
+    cam: Vec2;
+    camYaw: number;
+    at: number;
+  } | null>(null);
+  const geoLocked = useRef(false);
+  const originRef = useRef<LatLng | null>(null);
+  originRef.current = navRoute?.geoOrigin ?? null;
+
+  /** Route placement from the latest good Geospatial pose (null if none in the last 3 s). */
+  const geoPlacement = useCallback((origin: LatLng): RoutePlacement | null => {
+    const f = geoFix.current;
+    if (!f || Date.now() - f.at > 3000) return null;
+    return computePlacement(f.cam, f.camYaw, f.heading * DEG, toLocal(f, origin));
+  }, []);
+
+  const lockWithGoogle = useCallback(() => {
+    geoLocked.current = true;
+    calibratedRef.current = true;
+    setCalibrated(true);
+    setHeadingSource('Google positioning');
+  }, []);
+
+  useEffect(() => {
+    if (support !== 'ok') return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const terrain = { id: null as string | null, at: 0, busy: false };
+    const later = (fn: () => void, ms: number) => {
+      if (!stopped) timer = setTimeout(fn, ms);
+    };
+    const setGeo = (patch: Partial<GeoState>) => {
+      const cur = useArStore.getState().geo;
+      const next = { ...cur, ...patch };
+      if (
+        next.status !== cur.status ||
+        next.accuracy !== cur.accuracy ||
+        next.yawAccuracy !== cur.yawAccuracy ||
+        next.error !== cur.error
+      )
+        setAr({ geo: next });
+    };
+
+    const tick = async (api: GeoApi) => {
+      const before = cameraSnapshot();
+      const r = await api.getCameraGeospatialPose().catch(() => null);
+      if (stopped) return;
+      const pose = r?.success ? r.pose : undefined;
+      if (!pose) return setGeo({ status: 'locating', accuracy: null, yawAccuracy: null });
+      const yawAcc = pose.orientationYawAccuracy ?? pose.headingAccuracy;
+      const quality = geoQuality(pose.horizontalAccuracy, yawAcc);
+      setGeo({
+        status: quality,
+        accuracy: Math.round(pose.horizontalAccuracy),
+        yawAccuracy: Math.round(yawAcc),
+      });
+      if (quality !== 'good' || useArStore.getState().tracking !== 'normal') return;
+
+      // the AR camera pose and the Geospatial pose must describe the same moment: skip samples
+      // taken while the phone moved or turned quickly
+      const after = cameraSnapshot();
+      if (
+        Math.hypot(after.x - before.x, after.z - before.z) > 0.3 ||
+        Math.abs(angleDiff(before.yaw, after.yaw)) > 3 * DEG
+      )
+        return;
+      geoFix.current = {
+        lat: pose.latitude,
+        lng: pose.longitude,
+        heading: pose.quaternion ? headingFromEusQuaternion(pose.quaternion) : pose.heading,
+        cam: { x: after.x, z: after.z },
+        camYaw: after.yaw,
+        at: Date.now(),
+      };
+
+      const origin = originRef.current;
+      const p = useArStore.getState().placement;
+      if (origin && p) {
+        const target = geoPlacement(origin)!;
+        if (!geoLocked.current) {
+          lockWithGoogle();
+          setAr({ placement: target });
+          flash('Locked with Google positioning');
+        } else {
+          // keep refining, gliding (≤ 0.5 m/s, ≤ 1°/s) so the path never jumps
+          setAr({ placement: blendPlacement(p, target, 0.25, 0.5 * DEG) });
+        }
+      }
+
+      // ground height right under you from Google terrain data, refreshed every ~10 s
+      if (!terrain.busy && Date.now() - terrain.at > 10000) {
+        terrain.busy = true;
+        terrain.at = Date.now();
+        api
+          .createTerrainAnchor(pose.latitude, pose.longitude, 0)
+          .then((res) => {
+            const y = res.success ? res.anchor?.position?.[1] : undefined;
+            const camY = arCamera.position[1];
+            if (y != null && y !== 0 && y <= camY - 0.5 && y >= camY - 2.3)
+              setAr({ eyeHeight: camY - y, groundTrusted: true });
+            if (res.anchor) {
+              if (terrain.id) api.removeGeospatialAnchor(terrain.id);
+              terrain.id = res.anchor.anchorId;
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            terrain.busy = false;
+          });
+      }
+    };
+
+    const loop = async (api: GeoApi) => {
+      try {
+        await tick(api);
+      } catch {
+        // keep polling
+      }
+      later(() => void loop(api), 500);
+    };
+
+    const start = async () => {
+      const api = arSession.navigator;
+      if (!api) return later(() => void start(), 300);
+      try {
+        const st = await api.getGeospatialSetupStatus();
+        if (!st.apiKeyConfigured || !st.geospatialSupported) {
+          return setGeo({
+            status: 'unavailable',
+            error: !st.apiKeyConfigured
+              ? 'no ARCore key in this build'
+              : (st.error ?? 'not supported on this phone'),
+          });
+        }
+        api.setGeospatialModeEnabled(true);
+      } catch (e) {
+        return setGeo({ status: 'unavailable', error: (e as Error).message });
+      }
+      setGeo({ status: 'locating', error: null });
+      void loop(api);
+    };
+    void start();
+
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (terrain.id) arSession.navigator?.removeGeospatialAnchor(terrain.id);
+    };
+  }, [support, setAr, flash, geoPlacement, lockWithGoogle]);
 
   // off route for a while → re-plan from here (same as 3D)
   const rerouteStatus = useAutoReroute(nav, routeQ.recalculate, routeQ.data);
@@ -186,6 +375,7 @@ export default function ArNavigator() {
     const samples: { cam: Vec2; gps: Vec2 }[] = [];
     return useLocationStore.subscribe((s, prev) => {
       if (!s.fix || s.fix === prev.fix) return;
+      if (geoLocked.current) return; // Google positioning is far more precise than GPS + compass
       if (useArStore.getState().tracking !== 'normal') return; // AR pose unreliable → don't correct
       let p = useArStore.getState().placement;
       if (!p) return;
@@ -227,11 +417,23 @@ export default function ArNavigator() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!placement, navRoute, setAr]);
 
-  /** Place (or re-place) the route: GPS gives position, the compass gives north. */
+  /**
+   * Place (or re-place) the route: from Google positioning when it has a good fix, otherwise GPS
+   * gives position and the compass gives north.
+   */
   const place = useCallback(() => {
     const fix = useLocationStore.getState().fix;
     const heading = useLocationStore.getState().heading;
     if (!engine || !navRoute?.geoOrigin) return;
+    const st = useArStore.getState();
+    const floorY = st.groundTrusted || !ground ? arCamera.position[1] - st.eyeHeight : ground[1];
+    const fromGoogle = geoPlacement(navRoute.geoOrigin);
+    if (fromGoogle) {
+      lockWithGoogle();
+      setAr({ placement: fromGoogle, floorY });
+      return;
+    }
+    geoLocked.current = false;
     if (!fix) return flash('Waiting for GPS — go outdoors and try again');
     const user = toLocal(fix, navRoute.geoOrigin);
     const cam = { x: arCamera.position[0], z: arCamera.position[2] };
@@ -248,11 +450,10 @@ export default function ArNavigator() {
       next = { ...computePlacement(cam, yaw, 0, user), yaw };
       setHeadingSource('manual (no compass)');
     }
-    const floorY = ground ? ground[1] : arCamera.position[1] - useArStore.getState().eyeHeight;
     calibratedRef.current = false;
     setCalibrated(false);
     setAr({ placement: next, floorY });
-  }, [engine, navRoute, ground, setAr, flash]);
+  }, [engine, navRoute, ground, setAr, flash, geoPlacement, lockWithGoogle]);
 
   const rotate = (dir: 1 | -1) => {
     const p = useArStore.getState().placement;
@@ -336,9 +537,21 @@ export default function ArNavigator() {
             tone={loc.fix && loc.fix.accuracy <= 20 ? 'ok' : 'warn'}
             text={loc.fix ? `GPS ±${Math.round(loc.fix.accuracy)} m` : 'Waiting for GPS…'}
           />
+          {geo.status !== 'off' && (
+            <Pill
+              tone={geo.status === 'good' ? 'ok' : 'warn'}
+              text={
+                geo.status === 'good'
+                  ? `Google positioning ±${geo.accuracy} m`
+                  : geo.status === 'locating'
+                    ? `Google positioning: locating…${geo.accuracy != null ? ` ±${geo.accuracy} m` : ''}`
+                    : `Google positioning off (${geo.error})`
+              }
+            />
+          )}
           {headingSource && (
             <Pill
-              tone={headingSource === 'compass' ? 'ok' : 'warn'}
+              tone={headingSource === 'manual (no compass)' ? 'warn' : 'ok'}
               text={`Heading: ${headingSource}`}
             />
           )}
@@ -414,11 +627,23 @@ export default function ArNavigator() {
               borderColor: palette.outline,
             }}
           >
-            <AppText variant="title-sm">{ground ? 'Ground found' : 'Finding the ground…'}</AppText>
+            <AppText variant="title-sm">
+              {geo.status === 'good'
+                ? `Located by Google (±${geo.accuracy} m)`
+                : geo.status === 'locating'
+                  ? 'Locating with Google…'
+                  : ground
+                    ? 'Ground found'
+                    : 'Finding the ground…'}
+            </AppText>
             <AppText variant="body-sm" color="muted">
-              {ground
-                ? `Hold the phone up facing where you'll walk, then tap Start. It lines itself up more precisely after you walk ~15 m.`
-                : 'Hold the phone at chest height, tilted a little down. You can start right away — the path settles onto the ground as you walk.'}
+              {geo.status === 'good'
+                ? 'Hold the phone up facing where you will walk and tap Start.'
+                : geo.status === 'locating'
+                  ? 'Point the camera at the buildings and street around you for a few seconds. You can start now: the path snaps into place once you are located.'
+                  : ground
+                    ? `Hold the phone up facing where you'll walk, then tap Start. It lines itself up more precisely after you walk ~15 m.`
+                    : 'Hold the phone at chest height, tilted a little down. You can start right away — the path settles onto the ground as you walk.'}
             </AppText>
             <View className="flex-row gap-sm">
               <AppButton
