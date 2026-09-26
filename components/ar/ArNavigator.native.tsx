@@ -13,7 +13,7 @@ import {
 } from '@tabler/icons-react-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArrivalCard, NavBottomCard, NavInstructionCard } from '@/components/composed/NavHud';
@@ -45,7 +45,14 @@ import {
   geoQuality,
   headingFromEusQuaternion,
 } from '@/core/geo/geospatial';
-import { arCamera, arSession, useArStore, type GeoApi, type GeoState } from '@/store/arStore';
+import {
+  arCamera,
+  arDiag,
+  arSession,
+  useArStore,
+  type GeoApi,
+  type GeoState,
+} from '@/store/arStore';
 import { useLocationStore } from '@/store/locationStore';
 import { useNavStore } from '@/store/navStore';
 import { formatDistance } from '@/utils/format';
@@ -209,6 +216,7 @@ export default function ArNavigator() {
       const r = await api.getCameraGeospatialPose().catch(() => null);
       if (stopped) return;
       const pose = r?.success ? r.pose : undefined;
+      arDiag.geoErr = pose ? '' : String(r?.error ?? 'no pose').slice(0, 60);
       if (!pose) {
         return setGeo({
           status: 'locating',
@@ -290,25 +298,37 @@ export default function ArNavigator() {
       later(() => void loop(api), 500);
     };
 
+    // ARCore can only answer "is Geospatial supported?" once its session is running, so wait for
+    // camera poses first and re-ask a few times. Viro's check is also unreliable (it looks for
+    // `com.google.android.geo.API_KEY`), so Geospatial is enabled anyway after that — real
+    // problems then show up as errors from the pose requests.
+    const openedAt = Date.now();
+    let attempts = 0;
     const start = async () => {
       const api = arSession.navigator;
       if (!api) return later(() => void start(), 300);
+      if (!arCamera.updatedAt && Date.now() - openedAt < 10000)
+        return later(() => void start(), 500);
+      let supported = false;
+      let why: string | null = null;
       try {
-        // Note: Viro's setup check looks for `com.google.android.geo.API_KEY`, but its plugin (and
-        // the ARCore session) use `com.google.android.ar.API_KEY` — so `apiKeyConfigured` is
-        // wrongly false. Only device support is checked; a real key problem shows up as pose errors.
         const st = await api.getGeospatialSetupStatus();
-        if (!st.geospatialSupported) {
-          return setGeo({
-            status: 'unavailable',
-            error: st.error ?? 'not supported on this phone',
-          });
-        }
+        supported = st.geospatialSupported;
+        why = st.error ?? null;
+      } catch (e) {
+        why = (e as Error).message;
+      }
+      if (stopped) return;
+      if (!supported && ++attempts < 8) {
+        setGeo({ status: 'locating', error: 'starting ARCore…' });
+        return later(() => void start(), 1500);
+      }
+      try {
         api.setGeospatialModeEnabled(true);
       } catch (e) {
-        return setGeo({ status: 'unavailable', error: (e as Error).message });
+        return setGeo({ status: 'unavailable', error: (e as Error).message.slice(0, 60) });
       }
-      setGeo({ status: 'locating', error: null });
+      setGeo({ status: 'locating', error: supported ? null : (why?.slice(0, 60) ?? null) });
       void loop(api);
     };
     void start();
@@ -573,6 +593,7 @@ export default function ArNavigator() {
         )}
         {!!rerouteStatus && <Pill tone="warn" text={rerouteStatus} />}
         {!!toast && <Pill tone="warn" text={toast} />}
+        {__DEV__ && <DiagLine />}
       </View>
 
       {/* destination direction when it's off to the side / behind */}
@@ -718,6 +739,44 @@ export default function ArNavigator() {
     </View>
   );
 }
+
+/**
+ * Dev-only diagnostics: what the AR library actually delivers (camera events / pose polls /
+ * tracking events / hit tests). Own 1 s timer, so it never re-renders the rest of the screen.
+ */
+const DiagLine = memo(function DiagLine() {
+  const [text, setText] = useState('');
+  useEffect(() => {
+    let n = 0;
+    const id = setInterval(() => {
+      const age = arCamera.updatedAt
+        ? `${((Date.now() - arCamera.updatedAt) / 1000).toFixed(1)}s`
+        : 'never';
+      const p = arCamera.position.map((v) => v.toFixed(2)).join(',');
+      const t =
+        `cam ev ${arDiag.camEvents} · poll ${arDiag.camPollOk}${arDiag.camPollErr ? ` (${arDiag.camPollErr})` : ''} · ` +
+        `age ${age} · pos ${p}\ntrack ev ${arDiag.trackEvents} (last ${arDiag.lastTrackState}) · ` +
+        `hits ${arDiag.hitEvents} · probe ${arDiag.probeOk}${arDiag.probeErr ? ` (${arDiag.probeErr})` : ''}` +
+        (arDiag.geoErr ? `\ngeo: ${arDiag.geoErr}` : '');
+      setText(t);
+      if (++n % 5 === 0) console.log('[AR diag]', t.replace(/\n/g, ' | '));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <View
+      style={{
+        alignSelf: 'flex-start',
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+      }}
+    >
+      <Text style={{ color: '#fff', fontSize: 10 }}>{text}</Text>
+    </View>
+  );
+});
 
 function Pill({ text, tone }: { text: string; tone: 'ok' | 'warn' }) {
   const { colorScheme } = useAppTheme();

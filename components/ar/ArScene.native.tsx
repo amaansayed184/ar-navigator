@@ -18,7 +18,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { groundFromHits } from '@/core/geo/arCalibration';
 import { RAD2DEG } from '@/core/geo/arFrame';
 import type { RouteGeometry } from '@/core/route/geometry';
-import { arCamera, useArStore, type Vec3 } from '@/store/arStore';
+import { arCamera, arDiag, useArStore, type Vec3 } from '@/store/arStore';
 
 /*
  * Performance notes (AR was laggy):
@@ -314,6 +314,7 @@ const Destination = memo(function Destination({
 });
 
 type SceneHandle = {
+  getCameraOrientationAsync: () => Promise<{ position: number[]; forward: number[]; up: number[] }>;
   performARHitTestWithRay: (ray: number[]) => Promise<unknown>;
 };
 
@@ -331,11 +332,40 @@ export function ArScene() {
   // Camera pose from Viro's per-frame event (the async getter failed silently on some Android
   // phones, leaving the app blind). The handler only copies numbers — no React state — so it's cheap.
   const onCamera = (t: ViroCameraTransform) => {
+    arDiag.camEvents++;
     arCamera.position = t.position as Vec3;
     arCamera.forward = t.forward as Vec3;
     arCamera.up = t.up as Vec3;
     arCamera.updatedAt = Date.now();
   };
+
+  // Backup camera source: if the per-frame event isn't arriving, ask for the pose (5 Hz).
+  useEffect(() => {
+    let busy = false;
+    const id = setInterval(async () => {
+      if (busy || Date.now() - arCamera.updatedAt < 400) return; // events are working
+      if (!sceneRef.current) {
+        arDiag.camPollErr = 'no scene ref';
+        return;
+      }
+      busy = true;
+      try {
+        const o = await sceneRef.current.getCameraOrientationAsync();
+        if (Date.now() - arCamera.updatedAt >= 400) {
+          arCamera.position = o.position as Vec3;
+          arCamera.forward = o.forward as Vec3;
+          arCamera.up = o.up as Vec3;
+          arCamera.updatedAt = Date.now();
+        }
+        arDiag.camPollOk++;
+      } catch (e) {
+        arDiag.camPollErr = String((e as Error)?.message ?? e).slice(0, 60);
+      } finally {
+        busy = false;
+      }
+    }, 200);
+    return () => clearInterval(id);
+  }, []);
 
   // Tracking state from the pose itself: the tracking event stayed "unavailable" on Android while
   // tracking worked. Fresh poses that move (even a little, from hand shake) = tracking.
@@ -414,11 +444,13 @@ export function ArScene() {
           Array.isArray(raw) ? raw : ((raw as { results?: unknown[] })?.results ?? [])
         ) as HitResult[];
         failures = 0;
+        arDiag.probeOk++;
         applyGround(results, (y) => {
           const t = (arCamera.position[1] - y) / -ray[1]!;
           return [cx + ray[0]! * t, y, cz + ray[2]! * t];
         });
       } catch (e) {
+        arDiag.probeErr = String((e as Error)?.message ?? e).slice(0, 60);
         if (++failures === 5) {
           console.warn('[AR] ray hit test failing, using the camera-centre hit test', e);
           setProbeWorks(false);
@@ -435,6 +467,7 @@ export function ArScene() {
   // point at the ground), and during navigation only if the ray probe doesn't work on this phone.
   const lastCentreHit = useRef(0);
   const onCentreHit = (e: ViroCameraARHitTest) => {
+    arDiag.hitEvents++;
     const now = Date.now();
     if (now - lastCentreHit.current < 300) return;
     lastCentreHit.current = now;
@@ -448,6 +481,8 @@ export function ArScene() {
   };
 
   const onTracking = (state: number) => {
+    arDiag.trackEvents++;
+    arDiag.lastTrackState = state;
     const tracking =
       state === ViroTrackingStateConstants.TRACKING_NORMAL
         ? 'normal'
