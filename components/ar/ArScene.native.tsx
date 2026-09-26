@@ -10,8 +10,10 @@ import {
   ViroSphere,
   ViroText,
   ViroTrackingStateConstants,
+  type ViroCameraARHitTest,
+  type ViroCameraTransform,
 } from '@reactvision/react-viro';
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import { groundFromHits } from '@/core/geo/arCalibration';
 import { RAD2DEG } from '@/core/geo/arFrame';
@@ -312,7 +314,6 @@ const Destination = memo(function Destination({
 });
 
 type SceneHandle = {
-  getCameraOrientationAsync: () => Promise<{ position: number[]; forward: number[]; up: number[] }>;
   performARHitTestWithRay: (ray: number[]) => Promise<unknown>;
 };
 
@@ -327,55 +328,79 @@ export function ArScene() {
   const set = useArStore((s) => s.set);
   const sceneRef = useRef<SceneHandle | null>(null);
 
-  // camera pose at 10 Hz (instead of a native→JS event every frame)
+  // Camera pose from Viro's per-frame event (the async getter failed silently on some Android
+  // phones, leaving the app blind). The handler only copies numbers — no React state — so it's cheap.
+  const onCamera = (t: ViroCameraTransform) => {
+    arCamera.position = t.position as Vec3;
+    arCamera.forward = t.forward as Vec3;
+    arCamera.up = t.up as Vec3;
+    arCamera.updatedAt = Date.now();
+  };
+
+  // Tracking state from the pose itself: the tracking event stayed "unavailable" on Android while
+  // tracking worked. Fresh poses that move (even a little, from hand shake) = tracking.
   const trackingEvent = useRef<'normal' | 'limited' | 'unavailable'>('normal');
   useEffect(() => {
-    let busy = false;
-    let lastPose = [0, 0, 0, 0, 0];
+    let last = [0, 0, 0, 0, 0];
     let lastMovedAt = 0;
-    const id = setInterval(async () => {
-      if (busy || !sceneRef.current) return;
-      busy = true;
-      try {
-        const o = await sceneRef.current.getCameraOrientationAsync();
-        arCamera.position = o.position as Vec3;
-        arCamera.forward = o.forward as Vec3;
-        arCamera.up = o.up as Vec3;
-        arCamera.updatedAt = Date.now();
-        // Tracking state from the pose itself: the tracking event isn't reliable on every Android
-        // build (it stayed "unavailable" while tracking worked). A pose that moves = tracking.
-        const moved =
-          Math.abs(o.position[0]! - lastPose[0]) +
-            Math.abs(o.position[1]! - lastPose[1]) +
-            Math.abs(o.position[2]! - lastPose[2]) +
-            Math.abs(o.forward[0]! - lastPose[3]) +
-            Math.abs(o.forward[2]! - lastPose[4]) >
-          1e-5;
-        lastPose = [o.position[0]!, o.position[1]!, o.position[2]!, o.forward[0]!, o.forward[2]!];
-        if (moved) lastMovedAt = Date.now();
-        const alive = Date.now() - lastMovedAt < 1500;
-        const tracking = !alive
-          ? 'unavailable'
-          : trackingEvent.current === 'limited'
-            ? 'limited'
-            : 'normal';
-        if (tracking !== useArStore.getState().tracking) set({ tracking });
-      } catch {
-        // scene not ready yet
-      } finally {
-        busy = false;
-      }
-    }, 100);
+    const id = setInterval(() => {
+      const [px, py, pz] = arCamera.position;
+      const [fx, , fz] = arCamera.forward;
+      const moved =
+        Math.abs(px - last[0]!) +
+          Math.abs(py - last[1]!) +
+          Math.abs(pz - last[2]!) +
+          Math.abs(fx - last[3]!) +
+          Math.abs(fz - last[4]!) >
+        1e-5;
+      last = [px, py, pz, fx, fz];
+      const now = Date.now();
+      if (moved) lastMovedAt = now;
+      const alive = now - arCamera.updatedAt < 1000 && now - lastMovedAt < 2000;
+      const tracking = !alive
+        ? 'unavailable'
+        : trackingEvent.current === 'limited'
+          ? 'limited'
+          : 'normal';
+      if (tracking !== useArStore.getState().tracking) set({ tracking });
+    }, 250);
     return () => clearInterval(id);
   }, [set]);
 
-  // Ground probe (~3 Hz, before AND during navigation). The ray is aimed ~35° below the horizon
-  // (or along the camera when it already points further down), so it reaches the pavement ~2 m
-  // ahead even while the phone is held upright to walk. Feature points count too — they appear
-  // within a second on most surfaces, long before ARCore reports a full plane.
+  // ---- ground: hit results → phone height above the ground (+ reticle before Start) ----
+  const eyeRef = useRef<number | null>(null);
+  const applyGround = (results: HitResult[], reticleAt: (y: number) => Vec3) => {
+    const camY = arCamera.position[1];
+    const y = groundFromHits(
+      results
+        .filter((r) => r.transform?.position)
+        .map((r) => ({ y: r.transform!.position![1]!, plane: r.type !== 'FeaturePoint' })),
+      camY,
+    );
+    const st = useArStore.getState();
+    if (y == null) {
+      if (!st.placement && st.ground) set({ ground: null });
+      return false;
+    }
+    // smoothed (hand bobbing / raising the phone averages out)
+    const eye =
+      eyeRef.current == null ? camY - y : eyeRef.current + (camY - y - eyeRef.current) * 0.3;
+    eyeRef.current = eye;
+    const patch: Partial<typeof st> = {};
+    // Google terrain data wins once available; until then the hits estimate the eye height
+    if (!st.groundTrusted && Math.abs(st.eyeHeight - eye) > 0.02) patch.eyeHeight = eye;
+    if (!st.placement) patch.ground = reticleAt(y);
+    if (Object.keys(patch).length) set(patch);
+    return true;
+  };
+
+  // Source 1 — ray probe (~3 Hz, before AND during navigation), aimed ~35° below the horizon (or
+  // along the camera when it points further down) so it reaches the pavement ~2 m ahead even with
+  // the phone held upright. Feature points count too: they appear long before a full plane.
+  const [probeWorks, setProbeWorks] = useState(true);
   useEffect(() => {
     let busy = false;
-    let eye: number | null = null;
+    let failures = 0;
     const id = setInterval(async () => {
       if (busy || !sceneRef.current || !arCamera.updatedAt) return;
       busy = true;
@@ -383,42 +408,44 @@ export function ArScene() {
         const [fx, fy, fz] = arCamera.forward;
         const h = Math.hypot(fx, fz) || 1;
         const ray = fy < -0.57 ? [fx, fy, fz] : [(fx / h) * 1.43, -1, (fz / h) * 1.43];
+        const [cx, , cz] = arCamera.position;
         const raw = await sceneRef.current.performARHitTestWithRay(ray);
         const results = (
           Array.isArray(raw) ? raw : ((raw as { results?: unknown[] })?.results ?? [])
         ) as HitResult[];
-        const camY = arCamera.position[1];
-        const y = groundFromHits(
-          results
-            .filter((r) => r.transform?.position)
-            .map((r) => ({ y: r.transform!.position![1]!, plane: r.type !== 'FeaturePoint' })),
-          camY,
-        );
-        const st = useArStore.getState();
-        if (y == null) {
-          if (!st.placement && st.ground) set({ ground: null });
-          return;
+        failures = 0;
+        applyGround(results, (y) => {
+          const t = (arCamera.position[1] - y) / -ray[1]!;
+          return [cx + ray[0]! * t, y, cz + ray[2]! * t];
+        });
+      } catch (e) {
+        if (++failures === 5) {
+          console.warn('[AR] ray hit test failing, using the camera-centre hit test', e);
+          setProbeWorks(false);
         }
-        // phone height above the ground, smoothed (hand bobbing / raising the phone averages out)
-        eye = eye == null ? camY - y : eye + (camY - y - eye) * 0.3;
-        const patch: Partial<typeof st> = {};
-        // Google terrain data wins once available; until then the probe estimates the eye height
-        if (!st.groundTrusted && Math.abs(st.eyeHeight - eye) > 0.02) patch.eyeHeight = eye;
-        if (!st.placement) {
-          // reticle where the ray meets the ground
-          const t = (camY - y) / -ray[1]!;
-          const [cx, , cz] = arCamera.position;
-          patch.ground = [cx + ray[0]! * t, y, cz + ray[2]! * t];
-        }
-        if (Object.keys(patch).length) set(patch);
-      } catch {
-        // ignore
       } finally {
         busy = false;
       }
     }, 300);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [set]);
+
+  // Source 2 — Viro's camera-centre hit test event: always before Start (fast reticle when you
+  // point at the ground), and during navigation only if the ray probe doesn't work on this phone.
+  const lastCentreHit = useRef(0);
+  const onCentreHit = (e: ViroCameraARHitTest) => {
+    const now = Date.now();
+    if (now - lastCentreHit.current < 300) return;
+    lastCentreHit.current = now;
+    const results = e.hitTestResults as unknown as HitResult[];
+    applyGround(results, (y) => {
+      const hit = results.find(
+        (r) => r.transform?.position && Math.abs(r.transform.position[1]! - y) < 0.05,
+      );
+      return (hit?.transform?.position as Vec3) ?? [arCamera.position[0], y, arCamera.position[2]];
+    });
+  };
 
   const onTracking = (state: number) => {
     const tracking =
@@ -437,6 +464,8 @@ export function ArScene() {
   return (
     <ViroARScene
       ref={sceneRef as never}
+      onCameraTransformUpdate={onCamera}
+      onCameraARHitTest={!placement || !probeWorks ? onCentreHit : undefined}
       onTrackingUpdated={onTracking}
       anchorDetectionTypes={['PlanesHorizontal']}
     >
