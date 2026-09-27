@@ -103,12 +103,8 @@ export const arSession: { navigator: GeoApi | null } = { navigator: null };
 /** Counters for the on-screen AR diagnostics line (what the AR library actually delivers). */
 export const arDiag = {
   camEvents: 0,
-  camPollOk: 0,
-  camPollErr: '',
   trackEvents: 0,
   lastTrackState: -1,
   hitEvents: 0,
-  probeOk: 0,
-  probeErr: '',
   geoErr: '',
 };

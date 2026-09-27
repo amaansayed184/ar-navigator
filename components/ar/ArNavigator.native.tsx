@@ -75,6 +75,12 @@ const ArView = memo(function ArView() {
           (r as unknown as { arSceneNavigator?: GeoApi } | null)?.arSceneNavigator ?? null;
       }}
       provider="arcore"
+      // flat unlit arrows need none of these — they cost a lot of GPU on mid-range phones
+      hdrEnabled={false}
+      pbrEnabled={false}
+      bloomEnabled={false}
+      shadowsEnabled={false}
+      multisamplingEnabled={false}
       initialScene={AR_SCENE}
       autofocus
       style={{ flex: 1 }}
@@ -749,16 +755,22 @@ const DiagLine = memo(function DiagLine() {
   const [text, setText] = useState('');
   useEffect(() => {
     let n = 0;
+    let lastEvents = arDiag.camEvents;
     const id = setInterval(() => {
+      const rate = arDiag.camEvents - lastEvents;
+      lastEvents = arDiag.camEvents;
       const age = arCamera.updatedAt
         ? `${((Date.now() - arCamera.updatedAt) / 1000).toFixed(1)}s`
         : 'never';
       const p = arCamera.position.map((v) => v.toFixed(2)).join(',');
       const t =
-        `cam ev ${arDiag.camEvents} · poll ${arDiag.camPollOk}${arDiag.camPollErr ? ` (${arDiag.camPollErr})` : ''} · ` +
-        `age ${age} · pos ${p}\ntrack ev ${arDiag.trackEvents} (last ${arDiag.lastTrackState}) · ` +
-        `hits ${arDiag.hitEvents} · probe ${arDiag.probeOk}${arDiag.probeErr ? ` (${arDiag.probeErr})` : ''}` +
-        (arDiag.geoErr ? `\ngeo: ${arDiag.geoErr}` : '');
+        `camera ${rate}/s · age ${age} · pos ${p}
+` +
+        `track ev ${arDiag.trackEvents} (last ${arDiag.lastTrackState}) · ground hits ${arDiag.hitEvents}` +
+        (arDiag.geoErr
+          ? `
+geo: ${arDiag.geoErr}`
+          : '');
       setText(t);
       if (++n % 5 === 0) console.log('[AR diag]', t.replace(/\n/g, ' | '));
     }, 1000);

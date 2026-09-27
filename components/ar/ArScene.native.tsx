@@ -21,8 +21,8 @@ import { arCamera, arDiag, useArStore, type Vec3 } from '@/store/arStore';
  * Performance notes (AR was laggy):
  *  - the path is a row of small, static, opaque arrows (no big translucent track, no animations,
  *    no lights: every material is unlit 'Constant', the cheapest to draw);
- *  - the camera pose is polled ~8×/s; Viro's per-frame camera / hit-test events are only switched
- *    on if polling doesn't work on the phone;
+ *  - the renderer's HDR / PBR / bloom / shadows / MSAA are off (set on the navigator);
+ *  - camera pose and ground come from Viro's events — async native calls were 10–50 s slow;
  *  - route pieces re-render only when you pass an arrow (quantised props + memo).
  */
 
@@ -186,19 +186,7 @@ const Destination = memo(function Destination({
   );
 });
 
-type SceneHandle = {
-  getCameraOrientationAsync: () => Promise<{ position: number[]; forward: number[]; up: number[] }>;
-  performARHitTestWithRay: (ray: number[]) => Promise<unknown>;
-};
-
 type HitResult = { type?: string; transform?: { position?: number[] } };
-
-const setCamera = (position: number[], forward: number[], up: number[]) => {
-  arCamera.position = position as Vec3;
-  arCamera.forward = forward as Vec3;
-  arCamera.up = up as Vec3;
-  arCamera.updatedAt = Date.now();
-};
 
 /** Root AR scene (rendered by ViroARSceneNavigator). */
 export function ArScene() {
@@ -207,41 +195,16 @@ export function ArScene() {
   const floorY = useArStore((s) => s.floorY);
   const ground = useArStore((s) => s.ground);
   const set = useArStore((s) => s.set);
-  const sceneRef = useRef<SceneHandle | null>(null);
 
-  // ---- camera pose: poll ~8×/s; per-frame events only if polling fails on this phone ----
-  const [cameraEvents, setCameraEvents] = useState(false);
-  useEffect(() => {
-    if (cameraEvents) return;
-    let busy = false;
-    let failures = 0;
-    const openedAt = Date.now();
-    const id = setInterval(async () => {
-      if (busy) return;
-      if (!sceneRef.current) {
-        arDiag.camPollErr = 'no scene ref';
-        if (Date.now() - openedAt > 3000) setCameraEvents(true);
-        return;
-      }
-      busy = true;
-      try {
-        const o = await sceneRef.current.getCameraOrientationAsync();
-        setCamera(o.position, o.forward, o.up);
-        arDiag.camPollOk++;
-        failures = 0;
-      } catch (e) {
-        arDiag.camPollErr = String((e as Error)?.message ?? e).slice(0, 60);
-        if (++failures >= 5) setCameraEvents(true);
-      } finally {
-        busy = false;
-      }
-    }, 125);
-    return () => clearInterval(id);
-  }, [cameraEvents]);
-
+  // ---- camera pose: Viro's per-frame event. (Async native calls like getCameraOrientationAsync
+  // took 10–50 s to answer on the test phone, so the app never asks — it only listens.) The
+  // handler just copies numbers: no React state, no allocations beyond Viro's own.
   const onCamera = (t: ViroCameraTransform) => {
     arDiag.camEvents++;
-    setCamera(t.position, t.forward, t.up);
+    arCamera.position = t.position as Vec3;
+    arCamera.forward = t.forward as Vec3;
+    arCamera.up = t.up as Vec3;
+    arCamera.updatedAt = Date.now();
   };
 
   // Tracking state from the pose itself: the tracking event stayed "unavailable" on Android while
@@ -300,43 +263,19 @@ export function ArScene() {
     if (Object.keys(patch).length) set(patch);
   };
 
-  // Source 1 — ray probe (~3 Hz, before AND during navigation), aimed ~35° below the horizon (or
-  // along the camera when it points further down) so it reaches the pavement ~2 m ahead even with
-  // the phone held upright. Feature points count too: they appear long before a full plane.
-  const [probeWorks, setProbeWorks] = useState(true);
+  // Ground hit test (Viro's per-frame camera-centre event): on before Start and for the first 20 s
+  // after it — enough to measure how high you hold the phone; the floor then follows the camera.
+  const placed = !!placement;
+  const [groundHits, setGroundHits] = useState(true);
   useEffect(() => {
-    let busy = false;
-    let failures = 0;
-    const id = setInterval(async () => {
-      if (busy || !sceneRef.current || !arCamera.updatedAt) return;
-      busy = true;
-      try {
-        const [fx, fy, fz] = arCamera.forward;
-        const h = Math.hypot(fx, fz) || 1;
-        const ray = fy < -0.57 ? [fx, fy, fz] : [(fx / h) * 1.43, -1, (fz / h) * 1.43];
-        const [cx, , cz] = arCamera.position;
-        const raw = await sceneRef.current.performARHitTestWithRay(ray);
-        const results = (
-          Array.isArray(raw) ? raw : ((raw as { results?: unknown[] })?.results ?? [])
-        ) as HitResult[];
-        failures = 0;
-        arDiag.probeOk++;
-        applyGround(results, (y) => {
-          const t = (arCamera.position[1] - y) / -ray[1]!;
-          return [cx + ray[0]! * t, y, cz + ray[2]! * t];
-        });
-      } catch (e) {
-        arDiag.probeErr = String((e as Error)?.message ?? e).slice(0, 60);
-        if (++failures === 5) setProbeWorks(false);
-      } finally {
-        busy = false;
-      }
-    }, 300);
-    return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [set]);
+    if (!placed) {
+      setGroundHits(true);
+      return;
+    }
+    const t = setTimeout(() => setGroundHits(false), 20000);
+    return () => clearTimeout(t);
+  }, [placed]);
 
-  // Source 2 — Viro's per-frame camera-centre hit test: only if the ray probe fails on this phone.
   const lastCentreHit = useRef(0);
   const onCentreHit = (e: ViroCameraARHitTest) => {
     arDiag.hitEvents++;
@@ -369,9 +308,8 @@ export function ArScene() {
 
   return (
     <ViroARScene
-      ref={sceneRef as never}
-      onCameraTransformUpdate={cameraEvents ? onCamera : undefined}
-      onCameraARHitTest={probeWorks ? undefined : onCentreHit}
+      onCameraTransformUpdate={onCamera}
+      onCameraARHitTest={groundHits ? onCentreHit : undefined}
       onTrackingUpdated={onTracking}
       anchorDetectionTypes={['PlanesHorizontal']}
     >
