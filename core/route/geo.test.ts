@@ -12,6 +12,12 @@ describe('geo adapter', () => {
     expect(pts[2]).toEqual({ lat: 43.252, lng: -126.453 });
   });
 
+  it('decodes precision-6 polylines (Valhalla)', () => {
+    const pts = decodePolyline('_p~iF~ps|U', 6);
+    expect(pts[0]!.lat).toBeCloseTo(3.85, 6);
+    expect(pts[0]!.lng).toBeCloseTo(-12.02, 6);
+  });
+
   it('projects lat/lng to local metres (x = east, z = -north)', () => {
     const origin = { lat: 19.076, lng: 72.8777 };
     const north = toLocal({ lat: origin.lat + 0.0001, lng: origin.lng }, origin);

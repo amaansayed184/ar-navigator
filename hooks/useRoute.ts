@@ -5,6 +5,9 @@ import { fetchWalkingRoute } from '@/services/routing';
 import { useLocationStore } from '@/store/locationStore';
 import { useNavStore } from '@/store/navStore';
 
+/** longest wait for a precise GPS fix before routing from whatever fix we have */
+const MAX_GPS_WAIT_MS = 5000;
+
 /**
  * Walking route from the user's position (frozen when the destination was chosen) to the destination.
  * Call `recalculate()` to re-route from the current GPS position.
@@ -16,11 +19,24 @@ export function useWalkingRoute() {
   const fix = useLocationStore((s) => s.fix);
 
   // Freeze the origin once GPS is precise enough. The first fix is often a coarse network position
-  // tens of metres off, which put users "58 m off route" before they had moved. Waits at most 8 s.
+  // tens of metres off, which put users "58 m off route" before they had moved. A real timer caps
+  // the wait at MAX_GPS_WAIT_MS even if no new fix arrives (standing still).
   useEffect(() => {
-    if (!destination || origin || !fix) return;
-    const waited = Date.now() - useNavStore.getState().chosenAt;
-    if (fix.accuracy <= 30 || waited > 8000) setOrigin({ lat: fix.lat, lng: fix.lng });
+    if (!destination || origin) return;
+    if (fix && fix.accuracy <= 30) {
+      setOrigin({ lat: fix.lat, lng: fix.lng });
+      return;
+    }
+    const left = MAX_GPS_WAIT_MS - (Date.now() - useNavStore.getState().chosenAt);
+    const t = setTimeout(
+      () => {
+        const latest = useLocationStore.getState().fix;
+        if (latest && !useNavStore.getState().origin)
+          setOrigin({ lat: latest.lat, lng: latest.lng });
+      },
+      Math.max(0, left),
+    );
+    return () => clearTimeout(t);
   }, [destination, origin, fix, setOrigin]);
 
   const query = useQuery({
@@ -33,6 +49,9 @@ export function useWalkingRoute() {
       ),
     enabled: !!destination && !!origin,
     staleTime: Infinity,
+    // the service already falls back to a second router; one quick retry is enough
+    retry: 1,
+    retryDelay: 500,
   });
 
   const recalculate = () => {

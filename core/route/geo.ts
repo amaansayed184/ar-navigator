@@ -8,7 +8,8 @@ export type { LatLng };
  */
 
 /** Decodes a Google encoded polyline (precision 5) — same format as `route_cache.polyline`. */
-export function decodePolyline(encoded: string): LatLng[] {
+export function decodePolyline(encoded: string, precision = 5): LatLng[] {
+  const factor = 10 ** precision;
   const points: LatLng[] = [];
   let index = 0;
   let lat = 0;
@@ -27,7 +28,7 @@ export function decodePolyline(encoded: string): LatLng[] {
       if (axis === 'lat') lat += delta;
       else lng += delta;
     }
-    points.push({ lat: lat / 1e5, lng: lng / 1e5 });
+    points.push({ lat: lat / factor, lng: lng / factor });
   }
   return points;
 }

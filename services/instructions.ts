@@ -82,3 +82,42 @@ export function stepInstruction(step: OsrmStep): string {
       return `${VERB[kind]}${name ? ` onto ${name}` : ''}`;
   }
 }
+
+/**
+ * Valhalla maneuver type → our maneuver kind
+ * (https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#maneuver-types).
+ */
+export function valhallaManeuverKind(type: number): ManeuverKind {
+  if (type >= 1 && type <= 3) return 'depart';
+  if (type >= 4 && type <= 6) return 'arrive';
+  switch (type) {
+    case 9:
+    case 18:
+    case 20:
+    case 23:
+    case 37:
+      return 'slight-right';
+    case 10:
+      return 'right';
+    case 11:
+      return 'sharp-right';
+    case 12:
+    case 13:
+      return 'uturn';
+    case 14:
+      return 'sharp-left';
+    case 15:
+      return 'left';
+    case 16:
+    case 19:
+    case 21:
+    case 24:
+    case 38:
+      return 'slight-left';
+    case 26:
+    case 27:
+      return 'roundabout';
+    default:
+      return 'straight';
+  }
+}

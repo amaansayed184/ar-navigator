@@ -27,12 +27,28 @@ export async function startLocationTracking(): Promise<void> {
     }
     set({ permission: 'granted', error: null });
 
+    // start from the phone's last known position (instant) while GPS warms up
+    const last = await Location.getLastKnownPositionAsync({ maxAge: 2 * 60_000 }).catch(() => null);
+    if (last && !useLocationStore.getState().fix) {
+      set({
+        fix: {
+          lat: last.coords.latitude,
+          lng: last.coords.longitude,
+          accuracy: Math.max(last.coords.accuracy ?? 50, 30.5), // never precise enough to freeze a route origin
+          time: last.timestamp,
+          speed: null,
+          course: null,
+        },
+      });
+    }
+
     subscriptions.push(
       await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.BestForNavigation,
           timeInterval: 1000,
-          distanceInterval: 0.5,
+          // 0 = a fix every second even when standing still, so accuracy can improve before you move
+          distanceInterval: 0,
         },
         (pos) =>
           set({

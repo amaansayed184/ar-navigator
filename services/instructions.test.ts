@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { cardinal, maneuverKind, stepInstruction, type OsrmStep } from './instructions';
+import {
+  cardinal,
+  maneuverKind,
+  stepInstruction,
+  valhallaManeuverKind,
+  type OsrmStep,
+} from './instructions';
 
 const step = (
   type: string,
@@ -39,5 +45,17 @@ describe('OSRM step → instruction', () => {
     expect(cardinal(0)).toBe('north');
     expect(cardinal(95)).toBe('east');
     expect(cardinal(-45)).toBe('north-west');
+  });
+});
+
+describe('valhallaManeuverKind', () => {
+  it('maps Valhalla maneuver types', () => {
+    expect(valhallaManeuverKind(1)).toBe('depart');
+    expect(valhallaManeuverKind(4)).toBe('arrive');
+    expect(valhallaManeuverKind(8)).toBe('straight');
+    expect(valhallaManeuverKind(10)).toBe('right');
+    expect(valhallaManeuverKind(15)).toBe('left');
+    expect(valhallaManeuverKind(16)).toBe('slight-left');
+    expect(valhallaManeuverKind(26)).toBe('roundabout');
   });
 });
