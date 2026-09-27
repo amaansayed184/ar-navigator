@@ -366,7 +366,8 @@ export default function ArNavigator() {
         nextVertex: (nav?.segmentIndex ?? 0) + 1,
         arrived: !!nav?.arrived,
         destName: destination.name,
-        destDistance: nav ? formatDistance(nav.destinationDistance) : '',
+        // 10 m steps: re-laying out the 3D text label every metre is costly
+        destDistance: nav ? formatDistance(Math.round(nav.destinationDistance / 10) * 10) : '',
       },
     });
   }, [engine, nav, destination, setAr]);

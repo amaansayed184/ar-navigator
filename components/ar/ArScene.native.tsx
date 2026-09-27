@@ -1,12 +1,9 @@
 import {
-  ViroAmbientLight,
-  ViroAnimations,
   ViroARScene,
   ViroBox,
   ViroMaterials,
   ViroNode,
   ViroPolygon,
-  ViroQuad,
   ViroSphere,
   ViroText,
   ViroTrackingStateConstants,
@@ -22,35 +19,17 @@ import { arCamera, arDiag, useArStore, type Vec3 } from '@/store/arStore';
 
 /*
  * Performance notes (AR was laggy):
- *  - no per-frame JS events: the camera pose is polled at 10 Hz and the ground ray-tested at 4 Hz;
- *  - every animation (flowing chevrons, guide-arrow bob, turn-sign pulse) runs natively via
- *    ViroAnimations — React never re-renders to animate;
- *  - route pieces re-render only when progress moves by a whole step (quantised props + memo).
+ *  - the path is a row of small, static, opaque arrows (no big translucent track, no animations,
+ *    no lights: every material is unlit 'Constant', the cheapest to draw);
+ *  - the camera pose is polled ~8×/s; Viro's per-frame camera / hit-test events are only switched
+ *    on if polling doesn't work on the phone;
+ *  - route pieces re-render only when you pass an arrow (quantised props + memo).
  */
 
-const AMBER = 'rgba(245, 158, 11, 0.78)';
 ViroMaterials.createMaterials({
-  arRoute: {
-    diffuseColor: AMBER,
-    lightingModel: 'Constant',
-    cullMode: 'None',
-    blendMode: 'Alpha',
-    writesToDepthBuffer: false,
-  },
-  arArrow: {
-    diffuseColor: 'rgba(255, 255, 255, 0.95)',
-    lightingModel: 'Constant',
-    cullMode: 'None',
-    blendMode: 'Alpha',
-  },
-  arTurn: { diffuseColor: '#f59e0b', lightingModel: 'Constant', cullMode: 'None' },
-  arGuide: {
-    diffuseColor: 'rgba(245, 158, 11, 0.9)',
-    lightingModel: 'Constant',
-    cullMode: 'None',
-    blendMode: 'Alpha',
-  },
-  arDest: { diffuseColor: '#ef4444', lightingModel: 'Blinn', cullMode: 'None' },
+  arArrow: { diffuseColor: '#f59e0b', lightingModel: 'Constant', cullMode: 'None' },
+  arTurn: { diffuseColor: '#ffffff', lightingModel: 'Constant', cullMode: 'None' },
+  arDest: { diffuseColor: '#ef4444', lightingModel: 'Constant', cullMode: 'None' },
   arDestRing: {
     diffuseColor: 'rgba(239, 68, 68, 0.6)',
     lightingModel: 'Constant',
@@ -65,35 +44,9 @@ ViroMaterials.createMaterials({
   },
 });
 
-const FLOW_SPACING = 2.5; // metres between flowing chevrons (= distance each travels per loop)
-
-// Relative (+= / -=) chains that return to the start each loop, so looping never drifts.
-ViroAnimations.registerAnimations({
-  flowMove: {
-    properties: { positionZ: `-=${FLOW_SPACING}`, opacity: 0.15 },
-    duration: 1400,
-    easing: 'Linear',
-  },
-  flowReset: { properties: { positionZ: `+=${FLOW_SPACING}`, opacity: 1 }, duration: 0 },
-  flow: [['flowMove', 'flowReset']] as never,
-  bobUp: { properties: { positionY: '+=0.06' }, duration: 800, easing: 'EaseInEaseOut' },
-  bobDown: { properties: { positionY: '-=0.06' }, duration: 800, easing: 'EaseInEaseOut' },
-  bob: [['bobUp', 'bobDown']] as never,
-  pulseUp: {
-    properties: { scaleX: '*=1.12', scaleY: '*=1.12', scaleZ: '*=1.12' },
-    duration: 600,
-    easing: 'EaseInEaseOut',
-  },
-  pulseDown: {
-    properties: { scaleX: '/=1.12', scaleY: '/=1.12', scaleZ: '/=1.12' },
-    duration: 600,
-    easing: 'EaseInEaseOut',
-  },
-  pulse: [['pulseUp', 'pulseDown']] as never,
-});
-
-const RIBBON_WIDTH = 1.0; // metres — a footpath-sized track
-const VIEW_AHEAD = 30; // only the nearby stretch: far parts can't sit on the ground (slopes, drift)
+const ARROW_SPACING = 2; // metres between ground arrows
+const ARROW_COUNT = 12; // → the next ~24 m (far arrows can't sit on the ground reliably anyway)
+const ARROW_SCALE: Vec3 = [0.45, 0.45, 0.45]; // ~35 cm long
 
 // 2D shapes (polygon plane: x right, y "up" before the node rotation lays them on the ground)
 const FLAT_ARROW: [number, number][] = [
@@ -119,120 +72,42 @@ const circle = (r: number, n = 20): [number, number][] =>
     Math.cos((i / n) * Math.PI * 2) * r,
     Math.sin((i / n) * Math.PI * 2) * r,
   ]);
-const DISC = circle(RIBBON_WIDTH / 2);
-const RING_OUTER = circle(0.9, 32);
-const RING_INNER = circle(0.65, 32);
-const RETICLE = circle(0.25, 24);
-const RETICLE_HOLE = circle(0.18, 24);
+const RING_OUTER = circle(0.9, 24);
+const RING_INNER = circle(0.65, 24);
+const RETICLE = circle(0.25, 16);
+const RETICLE_HOLE = circle(0.18, 16);
 
 const yawDeg = (dx: number, dz: number) => Math.atan2(-dx, -dz) * RAD2DEG;
-const FLOW = { name: 'flow', run: true, loop: true };
-const BOB = { name: 'bob', run: true, loop: true };
-const PULSE = { name: 'pulse', run: true, loop: true };
+const FLAT: Vec3 = [-90, 0, 0];
 
 /**
- * The path from your feet onwards: the part behind you is removed, so the track shrinks from the
- * back as you walk. `from` is quantised to 0.5 m, so this re-renders ~3×/s while walking.
+ * Small arrows on the ground at fixed spots every ARROW_SPACING m along the route, pointing the way.
+ * `slot` is the last spot you passed, so arrows behind you disappear as you walk forward; this
+ * re-renders once per 2 m.
  */
-const Ribbon = memo(function Ribbon({ g, from }: { g: RouteGeometry; from: number }) {
-  const to = Math.min(g.total, from + VIEW_AHEAD);
+const PathArrows = memo(function PathArrows({ g, slot }: { g: RouteGeometry; slot: number }) {
   const items: React.ReactNode[] = [];
-  for (let i = 0; i < g.segmentCount; i++) {
-    const s0 = Math.max(g.cumulative[i]!, from);
-    const s1 = Math.min(g.cumulative[i + 1]!, to);
-    if (s1 - s0 < 0.05) continue;
-    const a = g.pointAt(s0);
-    const b = g.pointAt(s1);
-    items.push(
-      <ViroNode
-        key={`seg-${i}`}
-        position={[(a.x + b.x) / 2, 0.02, (a.z + b.z) / 2]}
-        rotation={[0, yawDeg(b.x - a.x, b.z - a.z), 0]}
-      >
-        <ViroQuad
-          width={RIBBON_WIDTH}
-          height={s1 - s0}
-          rotation={[-90, 0, 0]}
-          materials={['arRoute']}
-        />
-      </ViroNode>,
-    );
-    // round joint where a new segment starts (fills the gap at turns)
-    if (g.cumulative[i]! >= from) {
-      items.push(
-        <ViroPolygon
-          key={`joint-${i}`}
-          vertices={DISC}
-          holes={[]}
-          position={[a.x, 0.021, a.z]}
-          rotation={[-90, 0, 0]}
-          materials={['arRoute']}
-        />,
-      );
-    }
-  }
-  return <>{items}</>;
-});
-
-/**
- * Flowing chevrons: fixed slots every FLOW_SPACING m ahead of you, each natively animated one slot
- * forward while fading, looping — reads as a stream along the path. Slots change every 2.5 m.
- */
-const Chevrons = memo(function Chevrons({ g, slot }: { g: RouteGeometry; slot: number }) {
-  const items: React.ReactNode[] = [];
-  for (let k = 1; k <= 10; k++) {
-    const d = (slot + k) * FLOW_SPACING;
-    if (d + FLOW_SPACING > g.total) break;
-    // keep each chevron's travel on one straight segment so it never cuts a corner
-    const seg = g.segmentAt(d);
-    if (d + FLOW_SPACING > g.cumulative[seg + 1]! + 0.01) continue;
+  for (let k = 1; k <= ARROW_COUNT; k++) {
+    const d = (slot + k) * ARROW_SPACING;
+    if (d > g.total - 1) break;
     const p = g.pointAt(d);
-    const dir = g.segmentDirection(seg);
+    const dir = g.segmentDirection(g.segmentAt(d));
     items.push(
-      <ViroNode
-        key={`chev-${d}`}
-        position={[p.x, 0.04, p.z]}
-        rotation={[0, yawDeg(dir.x, dir.z), 0]}
-      >
-        <ViroNode animation={FLOW}>
-          <ViroPolygon
-            vertices={FLAT_ARROW}
-            holes={[]}
-            rotation={[-90, 0, 0]}
-            scale={[0.8, 0.8, 0.8]}
-            materials={['arArrow']}
-          />
-        </ViroNode>
-      </ViroNode>,
-    );
-  }
-  return <>{items}</>;
-});
-
-/** Small floating arrow ~3.5 m ahead at knee–waist height, pointing along the upcoming path. */
-const GuideArrow = memo(function GuideArrow({ g, at }: { g: RouteGeometry; at: number }) {
-  const s = Math.min(at, g.total - 0.5);
-  const from = g.pointAt(s - 1.5);
-  const to = g.pointAt(Math.min(s + 3, g.total));
-  if (Math.hypot(to.x - from.x, to.z - from.z) < 0.2) return null;
-  const p = g.pointAt(s);
-  return (
-    <ViroNode position={[p.x, 0.7, p.z]} rotation={[0, yawDeg(to.x - from.x, to.z - from.z), 0]}>
-      <ViroNode animation={BOB}>
-        {/* tilted up towards the viewer so it reads as an arrow from eye height */}
+      <ViroNode key={d} position={[p.x, 0.03, p.z]} rotation={[0, yawDeg(dir.x, dir.z), 0]}>
         <ViroPolygon
           vertices={FLAT_ARROW}
           holes={[]}
-          rotation={[-50, 0, 0]}
-          scale={[0.8, 0.8, 0.8]}
-          materials={['arGuide']}
+          rotation={FLAT}
+          scale={ARROW_SCALE}
+          materials={['arArrow']}
         />
-      </ViroNode>
-    </ViroNode>
-  );
+      </ViroNode>,
+    );
+  }
+  return <>{items}</>;
 });
 
-/** Pulsing sign over the next real turn (≥ 20°), facing the approaching user. */
+/** Sign over the next real turn (≥ 20°) within 30 m, facing the approaching user. */
 const TurnSign = memo(function TurnSign({
   g,
   nextVertex,
@@ -245,24 +120,18 @@ const TurnSign = memo(function TurnSign({
   for (let i = Math.max(1, nextVertex); i < g.points.length - 1; i++) {
     const angle = g.turnAngleAt(i);
     if (Math.abs(angle) < (20 * Math.PI) / 180) continue;
-    if (g.cumulative[i]! - near > 40) return null;
+    if (g.cumulative[i]! - near > 30) return null;
     const inc = g.segmentDirection(i - 1);
     const p = g.points[i]!;
     return (
-      <ViroNode
-        key={`sign-${i}`}
-        position={[p.x, 1.6, p.z]}
-        rotation={[0, yawDeg(inc.x, inc.z), 0]}
-      >
-        <ViroNode animation={PULSE}>
-          <ViroPolygon
-            vertices={SIGN_ARROW}
-            holes={[]}
-            scale={[1.1, 1.1, 1.1]}
-            rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
-            materials={['arTurn']}
-          />
-        </ViroNode>
+      <ViroNode key={i} position={[p.x, 1.4, p.z]} rotation={[0, yawDeg(inc.x, inc.z), 0]}>
+        <ViroPolygon
+          vertices={SIGN_ARROW}
+          holes={[]}
+          scale={[0.7, 0.7, 0.7]}
+          rotation={[0, 0, Math.atan2(Math.cos(angle), Math.sin(angle)) * RAD2DEG]}
+          materials={['arTurn']}
+        />
       </ViroNode>
     );
   }
@@ -286,7 +155,7 @@ const Destination = memo(function Destination({
         vertices={RING_OUTER}
         holes={[RING_INNER]}
         position={[0, 0.03, 0]}
-        rotation={[-90, 0, 0]}
+        rotation={FLAT}
         materials={['arDestRing']}
       />
       <ViroBox
@@ -296,12 +165,16 @@ const Destination = memo(function Destination({
         length={0.06}
         materials={['arDest']}
       />
-      <ViroNode position={[0, 1.95, 0]} animation={BOB}>
-        <ViroSphere radius={0.3} materials={['arDest']} />
-      </ViroNode>
+      <ViroSphere
+        position={[0, 1.95, 0]}
+        radius={0.25}
+        widthSegmentCount={12}
+        heightSegmentCount={8}
+        materials={['arDest']}
+      />
       <ViroText
         text={`${name}\n${distance}`}
-        position={[0, 2.7, 0]}
+        position={[0, 2.6, 0]}
         width={4}
         height={1.2}
         scale={[0.6, 0.6, 0.6]}
@@ -320,6 +193,13 @@ type SceneHandle = {
 
 type HitResult = { type?: string; transform?: { position?: number[] } };
 
+const setCamera = (position: number[], forward: number[], up: number[]) => {
+  arCamera.position = position as Vec3;
+  arCamera.forward = forward as Vec3;
+  arCamera.up = up as Vec3;
+  arCamera.updatedAt = Date.now();
+};
+
 /** Root AR scene (rendered by ViroARSceneNavigator). */
 export function ArScene() {
   const render = useArStore((s) => s.render);
@@ -329,43 +209,40 @@ export function ArScene() {
   const set = useArStore((s) => s.set);
   const sceneRef = useRef<SceneHandle | null>(null);
 
-  // Camera pose from Viro's per-frame event (the async getter failed silently on some Android
-  // phones, leaving the app blind). The handler only copies numbers — no React state — so it's cheap.
-  const onCamera = (t: ViroCameraTransform) => {
-    arDiag.camEvents++;
-    arCamera.position = t.position as Vec3;
-    arCamera.forward = t.forward as Vec3;
-    arCamera.up = t.up as Vec3;
-    arCamera.updatedAt = Date.now();
-  };
-
-  // Backup camera source: if the per-frame event isn't arriving, ask for the pose (5 Hz).
+  // ---- camera pose: poll ~8×/s; per-frame events only if polling fails on this phone ----
+  const [cameraEvents, setCameraEvents] = useState(false);
   useEffect(() => {
+    if (cameraEvents) return;
     let busy = false;
+    let failures = 0;
+    const openedAt = Date.now();
     const id = setInterval(async () => {
-      if (busy || Date.now() - arCamera.updatedAt < 400) return; // events are working
+      if (busy) return;
       if (!sceneRef.current) {
         arDiag.camPollErr = 'no scene ref';
+        if (Date.now() - openedAt > 3000) setCameraEvents(true);
         return;
       }
       busy = true;
       try {
         const o = await sceneRef.current.getCameraOrientationAsync();
-        if (Date.now() - arCamera.updatedAt >= 400) {
-          arCamera.position = o.position as Vec3;
-          arCamera.forward = o.forward as Vec3;
-          arCamera.up = o.up as Vec3;
-          arCamera.updatedAt = Date.now();
-        }
+        setCamera(o.position, o.forward, o.up);
         arDiag.camPollOk++;
+        failures = 0;
       } catch (e) {
         arDiag.camPollErr = String((e as Error)?.message ?? e).slice(0, 60);
+        if (++failures >= 5) setCameraEvents(true);
       } finally {
         busy = false;
       }
-    }, 200);
+    }, 125);
     return () => clearInterval(id);
-  }, []);
+  }, [cameraEvents]);
+
+  const onCamera = (t: ViroCameraTransform) => {
+    arDiag.camEvents++;
+    setCamera(t.position, t.forward, t.up);
+  };
 
   // Tracking state from the pose itself: the tracking event stayed "unavailable" on Android while
   // tracking worked. Fresh poses that move (even a little, from hand shake) = tracking.
@@ -410,7 +287,7 @@ export function ArScene() {
     const st = useArStore.getState();
     if (y == null) {
       if (!st.placement && st.ground) set({ ground: null });
-      return false;
+      return;
     }
     // smoothed (hand bobbing / raising the phone averages out)
     const eye =
@@ -421,7 +298,6 @@ export function ArScene() {
     if (!st.groundTrusted && Math.abs(st.eyeHeight - eye) > 0.02) patch.eyeHeight = eye;
     if (!st.placement) patch.ground = reticleAt(y);
     if (Object.keys(patch).length) set(patch);
-    return true;
   };
 
   // Source 1 — ray probe (~3 Hz, before AND during navigation), aimed ~35° below the horizon (or
@@ -451,10 +327,7 @@ export function ArScene() {
         });
       } catch (e) {
         arDiag.probeErr = String((e as Error)?.message ?? e).slice(0, 60);
-        if (++failures === 5) {
-          console.warn('[AR] ray hit test failing, using the camera-centre hit test', e);
-          setProbeWorks(false);
-        }
+        if (++failures === 5) setProbeWorks(false);
       } finally {
         busy = false;
       }
@@ -463,8 +336,7 @@ export function ArScene() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [set]);
 
-  // Source 2 — Viro's camera-centre hit test event: always before Start (fast reticle when you
-  // point at the ground), and during navigation only if the ray probe doesn't work on this phone.
+  // Source 2 — Viro's per-frame camera-centre hit test: only if the ray probe fails on this phone.
   const lastCentreHit = useRef(0);
   const onCentreHit = (e: ViroCameraARHitTest) => {
     arDiag.hitEvents++;
@@ -483,13 +355,12 @@ export function ArScene() {
   const onTracking = (state: number) => {
     arDiag.trackEvents++;
     arDiag.lastTrackState = state;
-    const tracking =
+    trackingEvent.current =
       state === ViroTrackingStateConstants.TRACKING_NORMAL
         ? 'normal'
         : state === ViroTrackingStateConstants.TRACKING_LIMITED
           ? 'limited'
           : 'unavailable';
-    trackingEvent.current = tracking; // only used to show "limited"; see the camera poll
   };
 
   const g = render?.geometry;
@@ -499,19 +370,17 @@ export function ArScene() {
   return (
     <ViroARScene
       ref={sceneRef as never}
-      onCameraTransformUpdate={onCamera}
-      onCameraARHitTest={!placement || !probeWorks ? onCentreHit : undefined}
+      onCameraTransformUpdate={cameraEvents ? onCamera : undefined}
+      onCameraARHitTest={probeWorks ? undefined : onCentreHit}
       onTrackingUpdated={onTracking}
       anchorDetectionTypes={['PlanesHorizontal']}
     >
-      <ViroAmbientLight color="#ffffff" intensity={800} />
-
       {!placement && ground && (
         <ViroPolygon
           vertices={RETICLE}
           holes={[RETICLE_HOLE]}
           position={[ground[0], ground[1] + 0.01, ground[2]]}
-          rotation={[-90, 0, 0]}
+          rotation={FLAT}
           materials={['arReticle']}
         />
       )}
@@ -521,13 +390,10 @@ export function ArScene() {
           position={[placement.x, floorY, placement.z]}
           rotation={[0, placement.yaw * RAD2DEG, 0]}
         >
-          {/* floor height: Google terrain data when available, else the ground probe */}
-          <Ribbon g={g} from={Math.floor(progress * 2) / 2} />
           {!render.arrived && (
             <>
-              <Chevrons g={g} slot={Math.floor(progress / FLOW_SPACING)} />
-              <GuideArrow g={g} at={Math.round((progress + 3.5) * 2) / 2} />
-              <TurnSign g={g} nextVertex={render.nextVertex} near={Math.round(progress)} />
+              <PathArrows g={g} slot={Math.floor(progress / ARROW_SPACING)} />
+              <TurnSign g={g} nextVertex={render.nextVertex} near={Math.round(progress / 5) * 5} />
             </>
           )}
           <Destination x={end.x} z={end.z} name={render.destName} distance={render.destDistance} />
