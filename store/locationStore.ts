@@ -20,6 +20,8 @@ interface LocationState {
   /** compass heading of the phone's top edge, degrees clockwise from true north (null if unavailable) */
   heading: number | null;
   headingAccuracy: number | null;
+  /** magnetic declination (true − magnetic heading, degrees; 0 until known) */
+  declination: number;
   error: string | null;
   set: (patch: Partial<Omit<LocationState, 'set'>>) => void;
 }
@@ -30,6 +32,7 @@ export const useLocationStore = create<LocationState>((set) => ({
   fix: null,
   heading: null,
   headingAccuracy: null,
+  declination: 0,
   error: null,
   set: (patch) => set(patch),
 }));

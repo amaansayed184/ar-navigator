@@ -2,12 +2,12 @@
 
 A standalone Expo app that prototypes **walking navigation without Google Maps**, in two versions:
 
-|              | Version 1 — **3D Navigate** tab                                                                                                           | Version 2 — **AR** tab                                                                                              |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| What you see | A 3D city model (real OpenStreetMap streets + buildings) with the route, arrows and a follow camera, like Google Maps' 3D navigation view | Your **camera view** with the route painted on the pavement, arrows, a floating turn sign and a red destination pin |
-| Camera       | Not used                                                                                                                                  | Used (ARCore / ARKit via ViroReact)                                                                                 |
-| Position     | GPS (+ compass for the view direction)                                                                                                    | GPS + compass to place the route, then precise AR tracking while you walk                                           |
-| Runs in      | Browser (web), Expo Go (SDK 54), development build                                                                                        | **Development build only** (Android with ARCore, or iPhone)                                                         |
+|              | Version 1 — **3D Navigate** tab                                                                                                           | Version 2 — **AR** tab                                                                              |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| What you see | A 3D city model (real OpenStreetMap streets + buildings) with the route, arrows and a follow camera, like Google Maps' 3D navigation view | Your **camera view** with small walking arrows on the street, a turn sign and a red destination pin |
+| Camera       | Not used                                                                                                                                  | Used (expo-camera), with the phone's motion sensors for direction; no ARCore needed                 |
+| Position     | GPS (+ compass for the view direction)                                                                                                    | GPS (snapped to the route) + the rotation-vector sensor (compass + gyroscope)                       |
+| Runs in      | Browser (web), Expo Go (SDK 54), development build                                                                                        | Expo Go (SDK 54) or the development build, on Android                                               |
 
 It is its **own git repository**, kept outside the IPD-27 project (`D:\ipd\ar-navigator`), and it
 **does not change IPD-27's `mobile-app`**. Same stack and versions as `mobile-app`
@@ -95,14 +95,14 @@ needs the development build.
 
 ## What's real and what isn't
 
-|                                       | Real                                   | Approximate / simulated                                                                                   |
-| ------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Route, steps, street names            | Real OSM walking route                 | Coarse where OSM paths are incomplete                                                                     |
-| Your position                         | Phone GPS (typically ±3–10 m)          | **Simulate walk** (clearly labelled) for demos                                                            |
-| Direction                             | Phone compass (native)                 | Web: route or travel direction                                                                            |
-| V1 city                               | Real OSM streets + building footprints | Building heights: tagged where available, otherwise ~10 m                                                 |
-| V2 camera, tracking, ground detection | Real ARCore / ARKit                    | —                                                                                                         |
-| V2 route placement                    | GPS + compass                          | A few metres or degrees off is normal; there is no visual positioning like Google's VPS (see Limitations) |
+|                               | Real                                   | Approximate / simulated                                                          |
+| ----------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
+| Route, steps, street names    | Real OSM walking route                 | Coarse where OSM paths are incomplete                                            |
+| Your position                 | Phone GPS (typically ±3–10 m)          | **Simulate walk** (clearly labelled) for demos                                   |
+| Direction                     | Phone compass (native)                 | Web: route or travel direction                                                   |
+| V1 city                       | Real OSM streets + building footprints | Building heights: tagged where available, otherwise ~10 m                        |
+| V2 camera + phone orientation | Real camera, rotation-vector sensor    | Arrows are placed for a phone held ~1.4 m above the ground; no ground detection  |
+| V2 arrow direction            | GPS + compass                          | A few metres or degrees off is normal (see Limitations); rotate buttons nudge it |
 
 ## Project structure
 
@@ -113,25 +113,25 @@ app/
   (tabs)/index.tsx         Explore: GPS status, search, sample landmarks
   route.tsx                Route preview: OSM map, summary, steps, start buttons
   (tabs)/navigate.tsx      V1 — 3D navigator
-  (tabs)/ar.tsx            V2 — AR (lazy-loads the native AR screen; Expo Go/web fallback)
+  (tabs)/ar.tsx            V2 — AR camera navigation (web shows a fallback)
 core/                      pure TypeScript, unit-tested, no React Native
   route/                   route model, polyline geometry, lat/lng ⇄ metres, polyline decoding
   nav/                     navigation engine (progress, turns, off-route, arrival), street names
-  geo/                     GPS+compass placement, drift correction, AR-frame conversions
+  ar/                      V2 maths: sensor quaternion → screen projection, ground-arrow placement
 services/                  routing (OSRM), places (Nominatim), osmScene (Overpass), step text
 hooks/                     useLocation (expo-location), usePlaces, useRoute, useNavigationSession
-store/                     zustand: navStore, locationStore, arStore
+store/                     zustand: navStore, locationStore
 components/
   primitives/              copied from mobile-app (AppText, AppButton, AppCard, …)
   composed/                NavHud (instruction, bottom card, arrival, labels), RouteMap, rows…
   three/                   V1 scene: City, RouteRibbon, Markers, NavScene (react-three-fiber)
-  ar/                      V2: ArNavigator (screen + HUD), ArScene (ViroReact scene)
+  ar/                      V2: ArNavigator (camera + HUD), ArOverlay (Skia arrows drawn on the UI thread)
 ```
 
 ## Checks
 
 ```bash
-npm test            # 34 unit tests (engine, geo/AR maths, step text, OSM parsing)
+npm test            # 43 unit tests (engine, AR projection + arrows, step text, OSM parsing)
 npm run typecheck
 npm run lint
 npx expo-doctor     # 18/18
@@ -144,16 +144,18 @@ and the AR tab's web fallback.
 
 **Not yet tested on a real phone:**
 
-- the development build itself (the first EAS build will confirm ViroReact compiles)
+- the development build with expo-camera + Skia (needs a new EAS build)
 - V2 camera AR
 - V1 with real GPS and compass
 
 ## Limitations
 
-- **Alignment accuracy (V2).** GPS is typically ±3–10 m and the compass can be 10°+ off near metal or
-  cars, so the AR path can sit a little beside the real street. Rotate and re-align buttons are provided.
-  ViroReact also supports ARCore **Geospatial** anchors (Google's camera-based positioning), which would
-  fix this. It is deliberately off because it needs a Google Cloud API key inside the app.
+- **Alignment accuracy (V2).** V2 is sensor-based: GPS is typically ±3–10 m and the compass can be 10°+
+  off near metal or cars, so the arrows can point slightly beside the real street. Rotate buttons nudge
+  them. An earlier ViroReact/ARCore version (in git history) tracked the ground, but on the test phone
+  its events arrived 10–50 s late, which made it laggy and misplaced.
+- **iOS (V2).** The sensor maths follows Android's rotation-vector frame; iPhones need a heading
+  correction before V2 is used there.
 - **Compass on web.** Browsers don't give the app a compass. The web build uses the route or travel
   direction instead.
 - **iOS** needs an Apple Developer account to build. The code supports it, but it is untested.

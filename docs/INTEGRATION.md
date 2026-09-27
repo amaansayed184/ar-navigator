@@ -49,15 +49,14 @@ Nothing here has been done yet. This is the plan for a later, separate step.
 3. **Itineraries.** Each `stop → stop` leg of an itinerary can be navigated in turn. Call
    `setDestination` with the next stop on arrival.
 
-## 4. Native changes `mobile-app` will need (only for V2)
+## 4. Native changes `mobile-app` will need
 
 - Dependencies:
-  - `@reactvision/react-viro@2.56.0` with the npm `overrides` entry (`"@reactvision/react-viro":
-{ "react": "$react" }`), so only one React is installed
+  - `expo-camera` and `@shopify/react-native-skia` (V2; `react-native-reanimated` is already there)
   - `expo-gl`, `expo-asset`, `expo-file-system`, `three`, `@react-three/fiber` (V1)
   - `react-native-webview`
 - `app.json` plugins:
-  - `["@reactvision/react-viro", { "android": { "xRMode": ["AR"] }, "ios": { "cameraUsagePermission": "…" } }]`
+  - `["expo-camera", { "cameraPermission": "…" }]`
   - the `expo-location` permission text
   - the camera permission
 - A development build (EAS). `mobile-app` already has `expo-dev-client`.
@@ -68,6 +67,4 @@ Nothing here has been done yet. This is the plan for a later, separate step.
 
 1. Merge V1 behind a feature flag (runs in Expo Go, low risk).
 2. Add the walking-route backend endpoint and switch `fetchWalkingRoute` to it.
-3. Add V2 plus the Viro config plugin and ship a development build to testers.
-4. Optional: ARCore Geospatial (VPS) anchors for street-accurate placement. This needs a Google Cloud
-   key in the app, so it's a policy decision for the team.
+3. Add V2 (expo-camera + Skia; both also run in Expo Go) and ship a build to testers.

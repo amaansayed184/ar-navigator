@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 
 import { EmptyState } from '@/components/primitives/EmptyState';
 
-/** Web build: camera AR needs ARCore/ARKit through the native app (development build). */
+/** Web build: camera AR (camera + motion sensors) runs in the phone app only. */
 export default function ArNavigator() {
   const router = useRouter();
   return (
@@ -11,7 +11,7 @@ export default function ArNavigator() {
       fullScreen
       icon={IconAugmentedReality}
       title="AR camera runs on your phone"
-      message="Camera AR needs the AR Navigator app (development build) on an ARCore Android phone or an iPhone. In the browser, use 3D navigation."
+      message="Camera AR uses your phone's camera and motion sensors, so it runs in the AR Navigator app. In the browser, use 3D navigation."
       action={{ label: 'Use 3D navigation', onPress: () => router.navigate('/(tabs)/navigate') }}
     />
   );

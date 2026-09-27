@@ -62,14 +62,10 @@
       ],
       "expo-asset",
       [
-        "@reactvision/react-viro",
+        "expo-camera",
         {
-          "android": {
-            "xRMode": ["AR"]
-          },
-          "ios": {
-            "cameraUsagePermission": "The camera shows the navigation arrows in augmented reality."
-          }
+          "cameraPermission": "The camera shows the walking arrows on the street in front of you.",
+          "recordAudioAndroid": false
         }
       ]
     ],

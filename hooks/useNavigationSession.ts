@@ -29,12 +29,7 @@ function yawOf(dir: Vec2): number {
  * Drives navigation for one route: converts GPS/compass (or a simulated walk) into route-frame
  * poses, runs the navigation engine and exposes state for the HUD. Shared by V1 (3D) and V2 (AR).
  */
-export function useNavigationSession(
-  route: WalkingRoute | undefined,
-  destination: Place | null,
-  /** true while an external tracker (AR camera) supplies poses via `pushPose` instead of GPS */
-  external = false,
-) {
+export function useNavigationSession(route: WalkingRoute | undefined, destination: Place | null) {
   const navRoute: NavRoute | null = useMemo(() => {
     if (!route || !destination) return null;
     return routeFromLatLngs(
@@ -56,13 +51,12 @@ export function useNavigationSession(
 
   const poseRef = useRef<LivePose | null>(null);
   const [nav, setNav] = useState<NavState | null>(null);
-  const lastPushed = useRef<{ nav: NavState; at: number } | null>(null);
   const [simulate, setSimulate] = useState(false);
   const [headingSource, setHeadingSource] = useState<HeadingSource>('route');
 
   // ---- real GPS + compass ----
   useEffect(() => {
-    if (!engine || !navRoute?.geoOrigin || simulate || external) return;
+    if (!engine || !navRoute?.geoOrigin || simulate) return;
     const origin = navRoute.geoOrigin;
     const g = engine.geometry;
     engine.reset(); // e.g. coming back from the simulated walk
@@ -121,35 +115,7 @@ export function useNavigationSession(
 
     apply(useLocationStore.getState());
     return useLocationStore.subscribe(apply);
-  }, [engine, navRoute, simulate, external]);
-
-  // ---- external tracker (V2: AR camera pose converted into the route frame) ----
-  const pushPose = useCallback(
-    (x: number, z: number, yaw: number, accuracy: number | null) => {
-      if (!engine) return;
-      poseRef.current = { x, z, yaw, accuracy, simulated: false };
-      setHeadingSource('compass');
-      const state = engine.update({ position: { x, z }, heading: yaw });
-      // Re-render the screen only when something visible changed (or twice a second for the
-      // "path is to your left" hint) — the AR view stays smooth while the HUD keeps up.
-      const now = Date.now();
-      const prev = lastPushed.current;
-      if (
-        prev &&
-        now - prev.at < 500 &&
-        !state.waypointReached &&
-        state.arrived === prev.nav.arrived &&
-        state.offRoute === prev.nav.offRoute &&
-        state.segmentIndex === prev.nav.segmentIndex &&
-        state.instruction.maneuver === prev.nav.instruction.maneuver &&
-        Math.abs(state.progressMeters - prev.nav.progressMeters) < 0.5
-      )
-        return;
-      lastPushed.current = { nav: state, at: now };
-      setNav(state);
-    },
-    [engine],
-  );
+  }, [engine, navRoute, simulate]);
 
   // ---- simulated walk (demo / desktop testing; clearly labelled in the UI) ----
   useEffect(() => {
@@ -189,6 +155,5 @@ export function useNavigationSession(
     setSimulate,
     headingSource,
     nextStreet,
-    pushPose,
   };
 }

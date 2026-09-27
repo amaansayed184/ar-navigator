@@ -62,7 +62,9 @@ export async function startLocationTracking(): Promise<void> {
             const delta = prev == null ? 360 : Math.abs(((heading - prev + 540) % 360) - 180);
             if (now - lastHeadingAt < 100 || delta < 1) return;
             lastHeadingAt = now;
-            set({ heading, headingAccuracy: h.accuracy });
+            const declination =
+              h.trueHeading >= 0 ? ((h.trueHeading - h.magHeading + 540) % 360) - 180 : 0;
+            set({ heading, headingAccuracy: h.accuracy, declination });
           }),
         );
       } catch {
