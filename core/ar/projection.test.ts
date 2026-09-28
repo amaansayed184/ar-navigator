@@ -4,9 +4,11 @@ import {
   cameraHeading,
   cameraPitchDown,
   focalFromFov,
+  orientationFromGravityMag,
+  orientationFromQuaternion,
   projectPoint,
   worldToDevice,
-  type SensorQuaternion,
+  type Orientation,
 } from './projection';
 
 const DEG = Math.PI / 180;
@@ -15,7 +17,7 @@ const DEG = Math.PI / 180;
  * Builds the Reanimated sensor quaternion for a phone held upright in portrait, camera looking
  * along compass `heading`, tilted `down` degrees below the horizon.
  */
-function phone(headingDeg: number, downDeg = 0): SensorQuaternion {
+function phone(headingDeg: number, downDeg = 0): Orientation {
   // Android device→ENU rotation: first stand the phone up (+90° about east, camera → north),
   // tilt the camera down (−down about the device x axis), then turn to the heading
   // (−heading about up, clockwise).
@@ -31,7 +33,7 @@ function phone(headingDeg: number, downDeg = 0): SensorQuaternion {
   };
   const q = mul(axis([0, 0, 1], -headingDeg), mul(axis([1, 0, 0], 90), axis([1, 0, 0], -downDeg))); // [w, x, y, z] Android
   // Reanimated reorders: qx = x, qy = z, qz = −y
-  return { qw: q[0]!, qx: q[1]!, qy: q[3]!, qz: -q[2]! };
+  return orientationFromQuaternion({ qw: q[0]!, qx: q[1]!, qy: q[3]!, qz: -q[2]! });
 }
 
 const screen = { width: 400, height: 800, focal: focalFromFov(800, 60) };
@@ -90,5 +92,30 @@ describe('cameraHeading / cameraPitchDown', () => {
     expect(cameraHeading(phone(-135, 25)) / DEG).toBeCloseTo(-135);
     expect(cameraPitchDown(phone(40, 25)) / DEG).toBeCloseTo(25);
     expect(cameraPitchDown(phone(40, 0)) / DEG).toBeCloseTo(0);
+  });
+});
+
+describe('orientationFromGravityMag (phones without a rotation-vector sensor)', () => {
+  // magnetic field in India points north and ~25° down
+  const I = 25 * DEG;
+  // world field (e, n, u) → device coordinates for a given orientation
+  const field = (o: Orientation) => worldToDevice(o, 0, Math.cos(I), -Math.sin(I));
+
+  it('matches the rotation-vector result for the same pose', () => {
+    for (const [h, down] of [
+      [0, 0],
+      [90, 10],
+      [-135, 25],
+      [200, 40],
+    ] as const) {
+      const truth = phone(h, down);
+      const [mx, my, mz] = field(truth);
+      const o = orientationFromGravityMag(truth.ux, truth.uy, truth.uz, mx, my, mz)!;
+      expect(cameraHeading(o) / DEG).toBeCloseTo(cameraHeading(truth) / DEG, 5);
+      expect(cameraPitchDown(o) / DEG).toBeCloseTo(down, 5);
+      const p = projectPoint(o, screen, 1, -6, 0, 1.4, 0);
+      const q = projectPoint(truth, screen, 1, -6, 0, 1.4, 0);
+      expect(p?.[0] ?? null).toBeCloseTo(q?.[0] ?? null!, 5);
+    }
   });
 });

@@ -9,6 +9,7 @@ import { memo, useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
+  runOnJS,
   SensorType,
   useAnimatedReaction,
   useAnimatedSensor,
@@ -21,16 +22,22 @@ import Animated, {
 
 import { ARROW_STRIDE, type NextTurn } from '@/core/ar/pathArrows';
 import {
+  cameraHeading,
   cameraPitchDown,
   focalFromFov,
+  LEVEL,
+  orientationFromGravityMag,
+  orientationFromQuaternion,
   projectPoint,
+  type Orientation,
   type Screen,
   type SensorQuaternion,
 } from '@/core/ar/projection';
 
 /*
  * Why this is smooth: everything that moves each frame runs on the UI thread.
- *  - the phone's orientation comes from Reanimated's rotation sensor (UI thread, screen rate);
+ *  - the phone's orientation comes from Reanimated sensors on the UI thread: the gyroscope-fused
+ *    rotation vector when the phone has one, otherwise gravity + magnetometer (smoothed);
  *  - the arrows are re-projected and drawn by Skia from shared values — no React render per frame;
  *  - markers move with transform-only animated styles;
  *  - the JS thread only hands over new arrow spots (every 2.5 m) and GPS positions (~1 Hz), which
@@ -64,12 +71,20 @@ export interface OverlayProps {
   eyeHeight: number;
   turn: NextTurn | null;
   destination: { x: number; z: number; name: string; distance: string } | null;
+  /**
+   * ~4×/s: camera heading in the sensor frame (radians), tilt below the horizon (radians) and which
+   * sensor is used — for the compass self-calibration and the "path is to your left" hint.
+   * Must be a stable function.
+   */
+  onOrientation: (heading: number, pitchDown: number, source: SensorSource) => void;
 }
+
+export type SensorSource = 'rotation-vector' | 'gravity+compass' | 'none';
 
 const GLIDE = { duration: 900, easing: Easing.linear };
 
 type View3D = {
-  q: SharedValue<SensorQuaternion>;
+  q: SharedValue<Orientation>;
   size: SharedValue<Screen>;
   ux: SharedValue<number>;
   uz: SharedValue<number>;
@@ -107,6 +122,7 @@ export const ArOverlay = memo(function ArOverlay({
   eyeHeight,
   turn,
   destination,
+  onOrientation,
 }: OverlayProps) {
   // ---- inputs from JS → shared values (glided so GPS updates never jump) ----
   const arrowsSV = useSharedValue<number[]>(arrows);
@@ -136,16 +152,35 @@ export const ArOverlay = memo(function ArOverlay({
     destSV.value = destination ? [destination.x, destination.z, 1] : [0, 0, 0];
   }, [destination, destSV]);
 
-  // ---- orientation: rotation-vector sensor on the UI thread, lightly smoothed ----
+  // ---- orientation (UI thread) ----
+  // 1) rotation vector: gyroscope-fused, smooth and responsive — lightly de-jittered;
+  // 2) fallback when the phone has no such sensor (no gyroscope) or it stops updating: gravity +
+  //    magnetometer, low-pass filtered (they are noisy) — slower but works on every phone.
+  const q = useSharedValue<Orientation>(LEVEL);
+  const quat = useSharedValue<SensorQuaternion>({ qx: 0, qy: 0, qz: 0, qw: 1 });
+  const source = useSharedValue<SensorSource>('none');
+  const lastRotationAt = useSharedValue(0);
+  const up = useSharedValue<number[]>([0, 0, 0]);
+  const mag = useSharedValue<number[]>([0, 0, 0]);
+
   const rotation = useAnimatedSensor(SensorType.ROTATION, {
     interval: 'auto',
     adjustToInterfaceOrientation: false,
   });
-  const q = useSharedValue<SensorQuaternion>({ qx: 0, qy: 0, qz: 0, qw: 1 });
+  const gravity = useAnimatedSensor(SensorType.GRAVITY, {
+    interval: 'auto',
+    adjustToInterfaceOrientation: false,
+  });
+  const magnetic = useAnimatedSensor(SensorType.MAGNETIC_FIELD, {
+    interval: 'auto',
+    adjustToInterfaceOrientation: false,
+  });
+
   useAnimatedReaction(
     () => rotation.sensor.value,
     (s) => {
-      const p = q.value;
+      if (s.qx === 0 && s.qy === 0 && s.qz === 0 && s.qw === 0) return; // no reading yet
+      const p = quat.value;
       // shortest-path lerp + normalise (fine for small per-frame steps); 0.5 = gentle de-jitter
       const sign = p.qx * s.qx + p.qy * s.qy + p.qz * s.qz + p.qw * s.qw < 0 ? -1 : 1;
       const k = 0.5;
@@ -154,7 +189,58 @@ export const ArOverlay = memo(function ArOverlay({
       const z = p.qz + (s.qz * sign - p.qz) * k;
       const w = p.qw + (s.qw * sign - p.qw) * k;
       const len = Math.sqrt(x * x + y * y + z * z + w * w) || 1;
-      q.value = { qx: x / len, qy: y / len, qz: z / len, qw: w / len };
+      quat.value = { qx: x / len, qy: y / len, qz: z / len, qw: w / len };
+      q.value = orientationFromQuaternion(quat.value);
+      lastRotationAt.value = Date.now();
+      source.value = 'rotation-vector';
+    },
+  );
+
+  const fallback = () => {
+    'worklet';
+    if (Date.now() - lastRotationAt.value < 500) return; // the rotation vector is working
+    const u = up.value;
+    const m = mag.value;
+    const o = orientationFromGravityMag(u[0]!, u[1]!, u[2]!, m[0]!, m[1]!, m[2]!);
+    if (!o) return;
+    q.value = o;
+    source.value = 'gravity+compass';
+  };
+  useAnimatedReaction(
+    () => gravity.sensor.value,
+    (g) => {
+      // Reanimated reports gravity pointing down; we want "up". Low-pass: k = 0.2
+      const u = up.value;
+      const first = u[0] === 0 && u[1] === 0 && u[2] === 0;
+      const k = first ? 1 : 0.2;
+      up.value = [
+        u[0]! + (-g.x - u[0]!) * k,
+        u[1]! + (-g.y - u[1]!) * k,
+        u[2]! + (-g.z - u[2]!) * k,
+      ];
+      fallback();
+    },
+  );
+  useAnimatedReaction(
+    () => magnetic.sensor.value,
+    (f) => {
+      const m = mag.value;
+      const first = m[0] === 0 && m[1] === 0 && m[2] === 0;
+      const k = first ? 1 : 0.1; // the magnetometer is the noisiest
+      mag.value = [m[0]! + (f.x - m[0]!) * k, m[1]! + (f.y - m[1]!) * k, m[2]! + (f.z - m[2]!) * k];
+      fallback();
+    },
+  );
+
+  // report orientation to JS ~4×/s (calibration + HUD), never per frame
+  const lastReport = useSharedValue(0);
+  useAnimatedReaction(
+    () => q.value,
+    (o) => {
+      const now = Date.now();
+      if (now - lastReport.value < 250 || source.value === 'none') return;
+      lastReport.value = now;
+      runOnJS(onOrientation)(cameraHeading(o), cameraPitchDown(o), source.value);
     },
   );
 
