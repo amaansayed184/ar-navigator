@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import {
   IconArrowLeft,
@@ -9,6 +10,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArrivalCard, NavBottomCard, NavInstructionCard } from '@/components/composed/NavHud';
@@ -33,6 +35,7 @@ import { ArOverlay, type SensorSource } from './ArOverlay.native';
 const DEG = Math.PI / 180;
 /** typical height of a phone held in front of you while walking (metres) */
 const EYE_HEIGHT = 1.4;
+const EYE_KEY = 'ar.eyeHeight';
 
 /** true bearing (radians, clockwise from north) of the route direction at `along` */
 function routeBearing(g: RouteGeometry, along: number): number {
@@ -90,6 +93,38 @@ export default function ArNavigator() {
   const declination = useLocationStore((s) => s.declination);
   const headingAccuracy = useLocationStore((s) => s.headingAccuracy);
   const [nudgeDeg, setNudgeDeg] = useState(0);
+  const [eyeHeight, setEyeHeight] = useState(EYE_HEIGHT);
+  useEffect(() => {
+    AsyncStorage.getItem(EYE_KEY)
+      .then((v) => {
+        const n = Number(v);
+        if (n >= 0.8 && n <= 2.2) setEyeHeight(n);
+      })
+      .catch(() => undefined);
+  }, []);
+  // Drag on the camera view to line the arrows up on the spot: left/right turns them (1° per 4 px),
+  // up/down moves the ground (how high the phone is held). The height is remembered.
+  const dragStart = useRef({ nudge: 0, eye: EYE_HEIGHT });
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .onBegin(() => {
+          dragStart.current = { nudge: nudgeDeg, eye: eyeHeight };
+        })
+        .onUpdate((e) => {
+          setNudgeDeg(Math.round(dragStart.current.nudge + e.translationX / 4));
+          setEyeHeight(
+            Math.round(
+              Math.max(0.8, Math.min(2.2, dragStart.current.eye + e.translationY / 300)) * 100,
+            ) / 100,
+          );
+        })
+        .onEnd(() => {
+          AsyncStorage.setItem(EYE_KEY, String(eyeHeight)).catch(() => undefined);
+        }),
+    [nudgeDeg, eyeHeight],
+  );
   const [learned, setLearned] = useState<number | null>(null);
   const northBearing = (learned ?? -declination * DEG) + nudgeDeg * DEG;
 
@@ -122,15 +157,20 @@ export default function ArNavigator() {
       calibrator.current.reset();
       return;
     }
-    const here = routeBearing(geo, n.progressMeters);
-    const straight =
-      Math.abs(wrapAngle(routeBearing(geo, n.progressMeters + 8) - here)) < 15 * DEG &&
-      Math.abs(wrapAngle(routeBearing(geo, n.progressMeters - 4) - here)) < 15 * DEG;
-    // looking well away from the path (at a shop, behind you) isn't a sample
-    const expected = cur ?? 0;
-    if (!straight || (cur != null && Math.abs(wrapAngle(heading - here - expected)) > 50 * DEG)) {
-      return;
+    // Reference direction: the GPS direction of travel when the chip reports one (works on curves
+    // and slightly off the path), otherwise the route bearing on a straight stretch.
+    let here: number;
+    if (fix.course != null && (fix.speed ?? 0) >= 0.8) {
+      here = fix.course * DEG;
+    } else {
+      here = routeBearing(geo, n.progressMeters);
+      const straight =
+        Math.abs(wrapAngle(routeBearing(geo, n.progressMeters + 8) - here)) < 15 * DEG &&
+        Math.abs(wrapAngle(routeBearing(geo, n.progressMeters - 4) - here)) < 15 * DEG;
+      if (!straight) return;
     }
+    // looking well away from the path (at a shop, behind you) isn't a sample
+    if (cur != null && Math.abs(wrapAngle(heading - here - cur)) > 50 * DEG) return;
     calibrator.current.add(heading, here, now);
     const est = calibrator.current.estimate(now);
     if (est && (cur == null || Math.abs(wrapAngle(est.northBearing - cur)) > 1.5 * DEG)) {
@@ -221,19 +261,23 @@ export default function ArNavigator() {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <Camera />
-      {pose && (
-        <ArOverlay
-          arrows={arrows}
-          userX={userX}
-          userZ={userZ}
-          northBearing={northBearing}
-          eyeHeight={EYE_HEIGHT}
-          turn={turn}
-          destination={destMarker}
-          onOrientation={onOrientation}
-        />
-      )}
+      <GestureDetector gesture={pan}>
+        <View style={{ flex: 1 }}>
+          <Camera />
+          {pose && (
+            <ArOverlay
+              arrows={arrows}
+              userX={userX}
+              userZ={userZ}
+              northBearing={northBearing}
+              eyeHeight={eyeHeight}
+              turn={turn}
+              destination={destMarker}
+              onOrientation={onOrientation}
+            />
+          )}
+        </View>
+      </GestureDetector>
 
       {/* top: instruction + status */}
       <View
@@ -248,7 +292,11 @@ export default function ArNavigator() {
           />
           <Pill
             tone={learned != null ? 'ok' : 'warn'}
-            text={learned != null ? 'Direction calibrated' : 'Walk ahead to calibrate direction'}
+            text={
+              learned != null
+                ? 'Direction calibrated · drag to adjust'
+                : 'Walk ahead to calibrate · or drag the arrows'
+            }
           />
           {compassPoor && <Pill tone="warn" text="Compass weak: wave the phone in a figure 8" />}
           {!!rerouteStatus && <Pill tone="warn" text={rerouteStatus} />}
@@ -324,8 +372,13 @@ export default function ArNavigator() {
         style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 12, gap: 8 }}
       >
         <View className="flex-row items-center justify-end gap-sm">
-          {nudgeDeg !== 0 && (
-            <View
+          {(nudgeDeg !== 0 || eyeHeight !== EYE_HEIGHT) && (
+            <Pressable
+              onPress={() => {
+                setNudgeDeg(0);
+                setEyeHeight(EYE_HEIGHT);
+                AsyncStorage.removeItem(EYE_KEY).catch(() => undefined);
+              }}
               style={{
                 paddingHorizontal: 8,
                 paddingVertical: 2,
@@ -333,8 +386,8 @@ export default function ArNavigator() {
                 backgroundColor: palette.surface,
               }}
             >
-              <AppText variant="label-sm">{`${nudgeDeg > 0 ? '+' : ''}${nudgeDeg}°`}</AppText>
-            </View>
+              <AppText variant="label-sm">{`${nudgeDeg > 0 ? '+' : ''}${nudgeDeg}° · ${eyeHeight.toFixed(2)} m · reset`}</AppText>
+            </Pressable>
           )}
           <RoundButton label="Turn arrows left" onPress={() => setNudgeDeg((d) => d - 5)}>
             <IconRotate size={20} color={palette.onSurface} />
