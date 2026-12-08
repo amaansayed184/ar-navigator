@@ -16,8 +16,8 @@ module.exports = defineConfig([
     ],
   },
   {
-    // react-three-fiber JSX uses three.js props (args, position, attach…) the DOM rule doesn't know
-    files: ['components/three/**', 'app/(tabs)/navigate.tsx'],
+    // react-three-fiber JSX uses three.js props (args, position, attach) the DOM rule doesn't know
+    files: ['components/three/**', 'app/nav/navigate.tsx'],
     rules: { 'react/no-unknown-property': 'off' },
   },
   {

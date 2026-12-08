@@ -1,170 +1,52 @@
-# AR Navigator (IPD-27 prototype)
+# Tourism and AR Navigator
 
-A standalone Expo app that prototypes **walking navigation without Google Maps**, in two versions:
+Expo mobile app for discovering food places, saving destinations, planning trips, and walking navigation in a 3D map or camera overlay.
 
-|              | Version 1 — **3D Navigate** tab                                                                                                           | Version 2 — **AR** tab                                                                              |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| What you see | A 3D city model (real OpenStreetMap streets + buildings) with the route, arrows and a follow camera, like Google Maps' 3D navigation view | Your **camera view** with small walking arrows on the street, a turn sign and a red destination pin |
-| Camera       | Not used                                                                                                                                  | Used (expo-camera), with the phone's motion sensors for direction; no ARCore needed                 |
-| Position     | GPS (+ compass for the view direction)                                                                                                    | GPS (snapped to the route) + the rotation-vector sensor (compass + gyroscope)                       |
-| Runs in      | Browser (web), Expo Go (SDK 54), development build                                                                                        | Expo Go (SDK 54) or the development build, on Android                                               |
+This repository now contains the merged application from `ipd27-ar-app`. The earlier standalone navigator remains available in Git history.
 
-It is its **own git repository**, kept outside the IPD-27 project (`D:\ipd\ar-navigator`), and it
-**does not change IPD-27's `mobile-app`**. Same stack and versions as `mobile-app`
-(Expo SDK 54, React Native 0.81.5, React 19.1, expo-router 6, NativeWind 4, TanStack Query 5,
-Zustand 5), and the same design system: `constants/colors.ts`, `constants/theme.ts`,
-`tailwind.config.js`, `context/ThemeContext.tsx`, the `App*` primitives, `SearchBar` and `TabBar` are
-copies from `mobile-app`.
+## Stack
 
-## No Google APIs
+Expo SDK 58, React 19.3, React Native 0.88, Expo Router, NativeWind, TanStack Query, Zustand, Supabase authentication, React Three Fiber, and Skia. Exact versions are recorded in `package.json` and `package-lock.json`.
 
-| Need                                    | Service used (free, no API key)                | Replace in IPD-27 with                                                                |
-| --------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Walking directions + turn-by-turn steps | OSRM foot routing — `routing.openstreetmap.de` | IPD-27 backend endpoint (Google Directions server-side, or self-hosted OSRM/Valhalla) |
-| Place search                            | Nominatim — `nominatim.openstreetmap.org`      | `GET /places`, `/places/nearby`                                                       |
-| Map tiles (route preview)               | OpenStreetMap tiles via Leaflet                | same, or a hosted tile provider                                                       |
-| 3D streets & buildings (V1)             | Overpass API — `*.overpass-api.de`             | same, cached server-side, or a vector-tile provider                                   |
+## Local setup
 
-These public services are for prototyping. They are rate-limited and have fair-use policies. Heavy or
-production use should go through your backend or a hosted provider. Map data © OpenStreetMap
-contributors (ODbL).
+1. Install dependencies with `npm ci`.
+2. Copy `.env.example` to `.env` and supply the existing project's Supabase URL and public anon key. Set a Google Maps SDK key for native map builds.
+3. Start the tourism API separately on port 3000. Its backend source is maintained separately from this mobile repository. The app requires its `/api/v1` endpoints and authenticated access.
+4. Run `npm run dev`. This uses the Windows-safe Metro startup script on port 8082.
+5. Open the printed Expo URL on a phone on the same Wi-Fi. Use a development build if the installed Expo Go version does not support the configured SDK or native modules.
 
-## Run it
+`EXPO_PUBLIC_API_URL=auto` derives the API hostname from the Expo server and adds `:3000/api/v1`. For a hosted API, set its complete base URL including `/api/v1`.
 
-```bash
-cd ar-navigator
-npm install
-```
+Mock location is enabled by default at D. J. Sanghvi College (19.1071, 72.8371). Keep it enabled for local demonstrations. Environment files and credentials must not be committed.
 
-### In the browser (quickest; V1 + all screens, no camera AR)
+If Expo cannot open the app, confirm the Metro server is running on port 8082 and use the current Wi-Fi address, which can change. The first bundle after a cache reset takes longer. API health is exposed by the separate backend at `/health`.
+
+## Main flows
+
+- Explore: map, food categories, nearby places, and recommendations.
+- Place details: photos, reviews, saved state, and **Get Here**, which opens the shared route preview.
+- Saved places and itineraries: choose destinations and navigate through trip stops.
+- Navigation: route preview, 3D walking guidance, and camera AR overlay.
+- Authentication: sign in, registration, session restoration, and retryable connection errors.
+
+Nearby lists are virtualized. Place and recommendation queries cancel superseded requests, reuse cached results, and limit transient retries. AI planning retains its longer request timeout.
+
+## Development checks
 
 ```bash
-npx expo start --web
-```
-
-Browsers don't give the app a compass, so the 3D view points along the route or your walking
-direction. Use **Simulate walk** on the Navigate screen to demo a full trip from your desk. It is
-labelled "SIMULATED WALK · not your GPS".
-
-### On your phone — development build (needed for AR; also runs V1)
-
-One-time build in Expo's cloud (EAS). You need a free Expo account. Log in yourself; the build takes
-about 15 minutes:
-
-```bash
-npx eas-cli@latest login
-npx eas-cli@latest build --profile development --platform android
-```
-
-- Answer **Yes** if it asks to create the EAS project or to generate an Android keystore.
-- Install the APK from the link / QR code it prints.
-- iPhone: `--platform ios` needs an Apple Developer account.
-
-Then, every time you develop:
-
-```bash
-npm run start:tunnel
-```
-
-Open the **AR Navigator** app on the phone and scan the QR code. `--tunnel` works even on networks that
-block device-to-device traffic, such as campus Wi-Fi.
-
-### In Expo Go (V1 only)
-
-The Play Store's Expo Go only runs the newest SDK. For SDK 54 install the matching Expo Go from
-<https://expo.dev/go>, then run `npm run start:tunnel` and scan the QR code. The AR tab explains that it
-needs the development build.
-
-## Using it
-
-1. **Explore**: allow location, pick a nearby sample landmark (South Mumbai) or search any place.
-2. **Route preview**: an OSM map with the walking route, the time and distance, and turn-by-turn steps
-   with street names.
-3. **Start 3D navigation**:
-   - **3D follow** view (heading-up) or **Overview**
-   - next-turn card, e.g. "Turn left onto …"
-   - remaining time and distance, and a GPS / heading status
-   - automatic reroute after 8 s off route
-   - arrival screen
-4. **Navigate with AR camera** (development build):
-   1. Point the phone at the ground until the white ring shows "Ground detected".
-   2. Hold the phone up facing the street and tap **Start navigation**.
-   3. Follow the amber path and arrows.
-   4. If the path doesn't line up with the street (the compass is off), use **⟲ 5° / 5° ⟳** or
-      **Re-align**. Waving the phone in a figure-8 calibrates the compass.
-
-## What's real and what isn't
-
-|                               | Real                                   | Approximate / simulated                                                          |
-| ----------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
-| Route, steps, street names    | Real OSM walking route                 | Coarse where OSM paths are incomplete                                            |
-| Your position                 | Phone GPS (typically ±3–10 m)          | **Simulate walk** (clearly labelled) for demos                                   |
-| Direction                     | Phone compass (native)                 | Web: route or travel direction                                                   |
-| V1 city                       | Real OSM streets + building footprints | Building heights: tagged where available, otherwise ~10 m                        |
-| V2 camera + phone orientation | Real camera, rotation-vector sensor    | Arrows are placed for a phone held ~1.4 m above the ground; no ground detection  |
-| V2 arrow direction            | GPS + compass                          | A few metres or degrees off is normal (see Limitations); rotate buttons nudge it |
-
-## Project structure
-
-```
-app/
-  _layout.tsx              providers + theming (from mobile-app, minus auth)
-  (tabs)/_layout.tsx       Explore · Navigate · AR (TabBar copied from mobile-app)
-  (tabs)/index.tsx         Explore: GPS status, search, sample landmarks
-  route.tsx                Route preview: OSM map, summary, steps, start buttons
-  (tabs)/navigate.tsx      V1 — 3D navigator
-  (tabs)/ar.tsx            V2 — AR camera navigation (web shows a fallback)
-core/                      pure TypeScript, unit-tested, no React Native
-  route/                   route model, polyline geometry, lat/lng ⇄ metres, polyline decoding
-  nav/                     navigation engine (progress, turns, off-route, arrival), street names
-  ar/                      V2 maths: sensor quaternion → screen projection, ground-arrow placement
-services/                  routing (OSRM), places (Nominatim), osmScene (Overpass), step text
-hooks/                     useLocation (expo-location), usePlaces, useRoute, useNavigationSession
-store/                     zustand: navStore, locationStore
-components/
-  primitives/              copied from mobile-app (AppText, AppButton, AppCard, …)
-  composed/                NavHud (instruction, bottom card, arrival, labels), RouteMap, rows…
-  three/                   V1 scene: City, RouteRibbon, Markers, NavScene (react-three-fiber)
-  ar/                      V2: ArNavigator (camera + HUD), ArOverlay (Skia arrows drawn on the UI thread)
-```
-
-## Checks
-
-```bash
-npm test            # 43 unit tests (engine, AR projection + arrows, step text, OSM parsing)
-npm run typecheck
+npx tsc --noEmit
+npx vitest run
 npm run lint
-npx expo-doctor     # 18/18
 ```
 
-The Android JavaScript bundle (`npx expo export --platform android`) builds.
+Unit tests cover navigation calculations, routing helpers, destination conversion, authentication transport, food-query state, and query retry policy. Device testing is still needed for map gestures, camera permissions, and navigation performance.
 
-Tested in the browser: Explore, search, route preview, the whole V1 trip (simulated walk to arrival),
-and the AR tab's web fallback.
+## Source layout
 
-**Not yet tested on a real phone:**
-
-- the development build with expo-camera + Skia (needs a new EAS build)
-- V2 camera AR
-- V1 with real GPS and compass
-
-## Limitations
-
-- **Alignment accuracy (V2).** V2 is sensor-based: GPS is typically ±3–10 m and the compass can be 10°+
-  off near metal or cars, so the arrows can point slightly beside the real street. Rotate buttons nudge
-  them. An earlier ViroReact/ARCore version (in git history) tracked the ground, but on the test phone
-  its events arrived 10–50 s late, which made it laggy and misplaced.
-- **iOS (V2).** The sensor maths follows Android's rotation-vector frame; iPhones need a heading
-  correction before V2 is used there.
-- **Compass on web.** Browsers don't give the app a compass. The web build uses the route or travel
-  direction instead.
-- **iOS** needs an Apple Developer account to build. The code supports it, but it is untested.
-- **Public OSM services** are rate-limited. Overpass is often busy, so the app tries several servers and
-  falls back to "route only".
-- **npm audit** reports 25 advisories (16 moderate, 9 high). All come from Expo SDK 54's own dev and
-  build tooling (Metro, config plugins, `image-size`, `postcss`, `uuid`). That code runs on the
-  developer's machine, not in the app on phones. The only fix is the Expo SDK 57 major upgrade, which
-  would break version parity with `mobile-app` (29 advisories, same cause). Upgrade both together later.
-- **No auth or backend.** Destinations come from sample data or OSM search, not from IPD-27.
-
-See [docs/INTEGRATION.md](docs/INTEGRATION.md) for how to bring this into `mobile-app`.
+- `app/`: routes, including `app/place/[id].tsx` and `app/nav/`.
+- `screens/place/`: place details and actions.
+- `components/`: UI, maps, 3D scene, and camera overlay.
+- `hooks/`, `services/`, `store/`: cached fetching, API calls, and app state.
+- `core/`: navigation calculations and supporting tests.
+- `docs/ar/`: detailed navigation design documentation; dated snapshots describe the implementation at their stated date.

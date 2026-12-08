@@ -1,0 +1,58 @@
+<!-- @dsCard group="Mobile App" viewport="390x760" name="Urban Explorer — App" subtitle="Auth → Explore → Itinerary → Place Detail → Search, interactive" -->
+<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../_ds_bundle.js"></script>
+<style>html,body{margin:0;background:#08090b;display:flex;justify-content:center}#phone{width:390px;height:844px;background:var(--bg);overflow:hidden;position:relative;border-radius:0;box-shadow:0 0 0 1px rgba(255,255,255,.06)}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:78px;background:var(--bg);display:flex;align-items:center;justify-content:space-around;padding-bottom:18px;box-shadow:var(--shadow-md)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:2px;font-family:var(--font-body);font-size:11px;cursor:pointer}
+.scr{position:absolute;inset:0;overflow-y:auto;-ms-overflow-style:none}
+.scr::-webkit-scrollbar{display:none}
+</style></head><body>
+<div id="phone"></div>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script type="text/babel" src="Auth.jsx"></script>
+<script type="text/babel" src="Onboarding.jsx"></script>
+<script type="text/babel" src="Explore.jsx"></script>
+<script type="text/babel" src="Saved.jsx"></script>
+<script type="text/babel" src="Profile.jsx"></script>
+<script type="text/babel" src="PlaceDetail.jsx"></script>
+<script type="text/babel" src="Search.jsx"></script>
+<script type="text/babel" src="ItineraryFlow.jsx"></script>
+<script type="text/babel">
+const {AppText}=window.UrbanExplorerDesignSystem_c80449;
+function TabBar({tab,setTab}){
+const tabs=[['explore','Explore'],['saved','Saved'],['itinerary','Itinerary'],['ar','AR']];
+return <div className="tabbar">{tabs.map(([id,label])=>
+<div key={id} className="tab" onClick={()=>setTab(id)} style={{color:tab===id?'var(--primary)':'var(--on-surface-muted)'}}>
+<div style={{width:20,height:20,borderRadius:6,background:tab===id?'var(--primary)':'var(--surface-subtle)'}}></div>
+<AppText variant="labelSM" color={tab===id?'primary':'onSurfaceMuted'}>{label}</AppText>
+</div>)}</div>;
+}
+function Placeholder({label}){
+return <div className="scr" style={{display:'flex',alignItems:'center',justifyContent:'center',paddingBottom:78}}>
+<AppText variant="bodyMD" color="onSurfaceMuted">{label} — not part of this kit</AppText></div>;
+}
+function App(){
+const [authed,setAuthed]=React.useState(false);
+const [onboarded,setOnboarded]=React.useState(false);
+const [tab,setTab]=React.useState('explore');
+const [place,setPlace]=React.useState(null);
+const [route,setRoute]=React.useState(null);
+if(!authed) return <Auth onContinue={()=>setAuthed(true)} />;
+if(!onboarded) return <Onboarding onFinish={()=>setOnboarded(true)} onSkip={()=>setOnboarded(true)} />;
+if(route==='search') return <Search onOpen={p=>{setRoute(null);setPlace(p);}} />;
+return <>
+{tab==='explore' ? <Explore onOpen={setPlace} onSearch={()=>setRoute('search')} onProfile={()=>setTab('profile')} />
+: tab==='profile' ? <ProfileFlow onExit={()=>setTab('explore')} onOpenPlace={setPlace} />
+: tab==='itinerary' ? <ItineraryFlow onOpenPlace={setPlace} />
+: tab==='saved' ? <Saved onOpen={setPlace} onExplore={()=>setTab('explore')} onCreateItinerary={()=>setTab('itinerary')} />
+: <Placeholder label="AR (coming soon)" />}
+{place && <div style={{position:'absolute',inset:0,zIndex:10,background:'var(--bg)'}}><PlaceDetail place={place} onBack={()=>setPlace(null)} /></div>}
+{tab!=='profile' && <TabBar tab={tab} setTab={setTab} />}
+</>;
+}
+ReactDOM.createRoot(document.getElementById('phone')).render(<App/>);
+</script>
+</body></html>

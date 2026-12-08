@@ -1,0 +1,14 @@
+import React from 'react';
+import {AppText} from '../typography/AppText.jsx';
+const SIZES={sm:{padding:'var(--space-sm) var(--space-md)',fontVariant:'labelMD'},md:{padding:'var(--space-md) var(--space-lg)',fontVariant:'bodyMD'},lg:{padding:'var(--space-lg) var(--space-2xl)',fontVariant:'bodyLG'}};
+export function AppButton({variant='primary',size='md',disabled=false,onClick,children}){
+const [pressed,setPressed]=React.useState(false);
+const base={border:'none',borderRadius:'var(--radius-md)',cursor:disabled?'not-allowed':'pointer',display:'inline-flex',alignItems:'center',justifyContent:'center',gap:'var(--space-sm)',whiteSpace:'nowrap',flexShrink:0,transition:`transform var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard)`,transform:pressed&&!disabled?'scale(var(--press-scale))':'scale(1)',opacity:disabled?0.45:1,...SIZES[size]};
+const styles={
+primary:{background:'var(--primary)',color:'var(--on-primary)'},
+secondary:{background:'var(--surface)',color:'var(--on-surface)',border:'1px solid var(--outline)'},
+ghost:{background:'transparent',color:'var(--primary)'},
+};
+return React.createElement('button',{disabled,onClick,onMouseDown:()=>setPressed(true),onMouseUp:()=>setPressed(false),onMouseLeave:()=>setPressed(false),style:{...base,...styles[variant]}},
+React.createElement(AppText,{variant:SIZES[size].fontVariant,color:variant==='primary'?'onPrimary':variant==='ghost'?'primary':'onSurface',style:{fontWeight:600}},children));
+}

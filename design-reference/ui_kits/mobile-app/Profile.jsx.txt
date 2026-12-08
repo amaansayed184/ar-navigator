@@ -1,0 +1,183 @@
+const {AppText,AppButton,AppCard,AppChip,AppInput,AppBadge,RatingRow,ThemePicker}=window.UrbanExplorerDesignSystem_c80449;
+const USER={name:'Aisha Khan',reviews:12,votes:8,edits:3,score:'Explorer Lv.3'};
+const PREF_THEMES=['Beach','Museum','History','Food','Nightlife','Nature','Art','Market'];
+const REVIEWS=[
+{id:'r1',place:'Elephanta Caves',rating:5,text:'Incredible carvings, go early to avoid the crowds and heat.',date:'Jul 12'},
+{id:'r2',place:'Bademiya Boti Kebab',rating:4,text:'Great late-night food, seating is tight on weekends.',date:'Jun 28'},
+];
+const VOTES=[
+{id:'v1',place:'Sanjay Gandhi NP',theme:'Nature'},
+{id:'v2',place:'Chor Bazaar',theme:'Market'},
+];
+const EDITS=[
+{id:'e1',place:'Carter Road Promenade',field:'Opening hours',status:'accepted'},
+{id:'e2',place:'Bandra Bandstand Fort',field:'Wheelchair access',status:'pending'},
+{id:'e3',place:'Kanheri Caves Trail',field:'Entry fee',status:'rejected'},
+];
+const STATUS_COLOR={pending:'var(--warning)',accepted:'var(--success)',rejected:'var(--error)'};
+
+function Header({title,onBack,right}){
+return <div style={{display:'flex',alignItems:'center',gap:12,padding:'20px 16px 12px'}}>
+<span onClick={onBack} style={{cursor:'pointer',color:'var(--on-surface)',fontSize:18,width:24}}>&#8592;</span>
+<AppText variant="titleLG" color="onSurface" style={{flex:1}}>{title}</AppText>
+{right}
+</div>;
+}
+function MenuRow({icon,label,onPress,danger}){
+return <div onClick={onPress} style={{display:'flex',alignItems:'center',gap:12,padding:'14px 16px',cursor:'pointer'}}>
+<div style={{width:32,height:32,borderRadius:8,background:'var(--surface-subtle)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+<AppText variant="labelMD" color={danger?'error':'onSurfaceMuted'}>{icon}</AppText></div>
+<AppText variant="bodyMD" color={danger?'error':'onSurface'} style={{flex:1}}>{label}</AppText>
+{!danger && <AppText variant="labelMD" color="onSurfaceMuted">&#8250;</AppText>}
+</div>;
+}
+function Divider(){return <div style={{height:1,background:'var(--outline)',margin:'8px 16px'}}></div>;}
+
+function ProfileHome({onNav,onLogout,onBack}){
+return <div className="scr" style={{paddingBottom:78,boxSizing:'border-box'}}>
+<Header title="Profile" onBack={onBack} />
+<div style={{padding:'0 16px 16px',display:'flex',alignItems:'center',gap:14}}>
+<div style={{width:56,height:56,borderRadius:'50%',background:'var(--surface-subtle)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+<AppText variant="titleSM" color="onSurfaceMuted">AK</AppText></div>
+<div style={{flex:1}}><AppText variant="titleSM" color="onSurface">{USER.name}</AppText></div>
+<span onClick={()=>{}} style={{cursor:'pointer',color:'var(--on-surface-muted)'}}>&#9998;</span>
+</div>
+<div style={{padding:'0 16px'}}>
+<AppCard variant="default" style={{display:'flex',flexDirection:'column',gap:8}}>
+<div style={{display:'flex',alignItems:'center',gap:10}}>
+<AppBadge variant="verified">{USER.score}</AppBadge>
+</div>
+<AppText variant="bodySM" color="onSurfaceMuted">{`${USER.reviews} reviews · ${USER.votes} theme votes · ${USER.edits} suggested edits`}</AppText>
+</AppCard>
+</div>
+<div style={{marginTop:16}}>
+<MenuRow icon="&#9881;" label="Preferences" onPress={()=>onNav('preferences')} />
+<MenuRow icon="&#9733;" label="Your Contributions" onPress={()=>onNav('contributions')} />
+<MenuRow icon="&#9776;" label="Settings" onPress={()=>onNav('settings')} />
+</div>
+<Divider />
+<MenuRow icon="&#9099;" label="Log out" onPress={onLogout} danger />
+</div>;
+}
+
+function Preferences({onBack,onSave}){
+const [selected,setSelected]=React.useState(['Nature','Food','History']);
+const toggle=t=>setSelected(s=>s.includes(t)?s.filter(x=>x!==t):[...s,t]);
+return <div className="scr" style={{paddingBottom:94,boxSizing:'border-box'}}>
+<Header title="Preferences" onBack={onBack} />
+<div style={{padding:'0 16px 16px'}}>
+<AppText variant="bodySM" color="onSurfaceMuted">These help us recommend places you'll like.</AppText>
+</div>
+<div style={{padding:'0 16px'}}>
+<ThemePicker themes={PREF_THEMES} selected={selected} onToggle={toggle} />
+</div>
+<div style={{position:'absolute',left:0,right:0,bottom:78,padding:'12px 16px',background:'var(--surface)',boxShadow:'var(--shadow-lg)'}}>
+<AppButton variant="primary" size="lg" onClick={onSave}>Save preferences</AppButton>
+</div>
+</div>;
+}
+
+function ReviewRow({r,onOpenPlace}){
+return <AppCard variant="default" onPress={()=>onOpenPlace&&onOpenPlace({name:r.place})} style={{display:'flex',flexDirection:'column',gap:6,marginBottom:12}}>
+<div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+<AppText variant="titleSM" color="onSurface">{r.place}</AppText>
+<AppText variant="labelSM" color="onSurfaceMuted">{r.date}</AppText>
+</div>
+<RatingRow rating={r.rating} />
+<AppText variant="bodySM" color="onSurfaceMuted">{r.text}</AppText>
+</AppCard>;
+}
+function VoteRow({v}){
+return <AppCard variant="default" style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+<AppText variant="bodyMD" color="onSurface">{v.place}</AppText>
+<AppChip mode="tag">{v.theme}</AppChip>
+</AppCard>;
+}
+function EditRow({e}){
+return <AppCard variant="default" style={{display:'flex',flexDirection:'column',gap:4,marginBottom:12}}>
+<AppText variant="bodyMD" color="onSurface">{e.place}</AppText>
+<div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+<AppText variant="labelSM" color="onSurfaceMuted">{e.field}</AppText>
+<AppText variant="labelSM" color={STATUS_COLOR[e.status]} style={{textTransform:'capitalize'}}>{e.status}</AppText>
+</div>
+</AppCard>;
+}
+function EmptyTab({label}){
+return <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:8,padding:'48px 24px'}}>
+<AppText variant="bodyMD" color="onSurfaceMuted" style={{textAlign:'center'}}>{label}</AppText>
+</div>;
+}
+function Contributions({onBack,onOpenPlace}){
+const [tab,setTab]=React.useState('reviews');
+return <div className="scr" style={{paddingBottom:78,boxSizing:'border-box'}}>
+<Header title="Your Contributions" onBack={onBack} />
+<div style={{display:'flex',gap:8,padding:'0 16px 16px'}}>
+{[['reviews','Reviews'],['votes','Theme votes'],['edits','Suggested edits']].map(([id,label])=>
+<AppChip key={id} mode="filter" active={tab===id} onClick={()=>setTab(id)}>{label}</AppChip>)}
+</div>
+<div style={{padding:'0 16px'}}>
+{tab==='reviews' && (REVIEWS.length? REVIEWS.map(r=><ReviewRow key={r.id} r={r} onOpenPlace={onOpenPlace} />) : <EmptyTab label="You haven't written any reviews yet." />)}
+{tab==='votes' && (VOTES.length? VOTES.map(v=><VoteRow key={v.id} v={v} />) : <EmptyTab label="You haven't voted on any themes yet." />)}
+{tab==='edits' && (EDITS.length? EDITS.map(e=><EditRow key={e.id} e={e} />) : <EmptyTab label="You haven't suggested any edits yet." />)}
+</div>
+</div>;
+}
+
+function SettingsSwitch({on,onChange}){
+return <div onClick={()=>onChange(!on)} style={{width:44,height:26,borderRadius:'var(--radius-full)',background:on?'var(--primary)':'var(--outline)',padding:2,cursor:'pointer',transition:'background var(--duration-fast) var(--ease-standard)',flexShrink:0}}>
+<div style={{width:22,height:22,borderRadius:'50%',background:'var(--on-primary)',transform:on?'translateX(18px)':'translateX(0)',transition:'transform var(--duration-fast) var(--ease-standard)'}}></div>
+</div>;
+}
+function SettingsRow({label,control,onPress}){
+return <div onClick={onPress} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'12px 16px',cursor:onPress?'pointer':'default'}}>
+<AppText variant="bodyMD" color="onSurface">{label}</AppText>
+{control}
+</div>;
+}
+function SettingsSection({title,children}){
+return <div style={{marginBottom:16}}>
+<AppText variant="labelSM" color="onSurfaceMuted" style={{padding:'0 16px 4px',textTransform:'uppercase',letterSpacing:'0.04em'}}>{title}</AppText>
+<div style={{background:'var(--surface)',borderRadius:'var(--radius-md)',margin:'0 16px',overflow:'hidden'}}>{children}</div>
+</div>;
+}
+function Settings({onBack}){
+const [appearance,setAppearance]=React.useState('system');
+const [pushOn,setPushOn]=React.useState(true);
+const [emailOn,setEmailOn]=React.useState(false);
+return <div className="scr" style={{paddingBottom:78,boxSizing:'border-box'}}>
+<Header title="Settings" onBack={onBack} />
+<SettingsSection title="Appearance">
+<div style={{display:'flex',gap:8,padding:'12px 16px'}}>
+{['light','dark','system'].map(m=><AppChip key={m} mode="filter" active={appearance===m} onClick={()=>setAppearance(m)}>{m[0].toUpperCase()+m.slice(1)}</AppChip>)}
+</div>
+</SettingsSection>
+<SettingsSection title="Notifications">
+<SettingsRow label="Push notifications" control={<SettingsSwitch on={pushOn} onChange={setPushOn} />} />
+<Divider />
+<SettingsRow label="Email digest" control={<SettingsSwitch on={emailOn} onChange={setEmailOn} />} />
+</SettingsSection>
+<SettingsSection title="Account">
+<SettingsRow label="Email" control={<AppText variant="bodySM" color="onSurfaceMuted">aisha.k@gmail.com</AppText>} />
+<Divider />
+<SettingsRow label="Change password" control={<AppText variant="labelMD" color="onSurfaceMuted">&#8250;</AppText>} onPress={()=>{}} />
+<Divider />
+<SettingsRow label="Delete account" control={<AppText variant="labelMD" color="error">&#8250;</AppText>} onPress={()=>{}} />
+</SettingsSection>
+<SettingsSection title="About">
+<SettingsRow label="App version" control={<AppText variant="bodySM" color="onSurfaceMuted">2.4.1</AppText>} />
+<Divider />
+<SettingsRow label="Terms of service" control={<AppText variant="labelMD" color="onSurfaceMuted">&#8250;</AppText>} onPress={()=>{}} />
+<Divider />
+<SettingsRow label="Privacy policy" control={<AppText variant="labelMD" color="onSurfaceMuted">&#8250;</AppText>} onPress={()=>{}} />
+</SettingsSection>
+</div>;
+}
+
+function ProfileFlow({onExit,onOpenPlace}){
+const [route,setRoute]=React.useState('home');
+if(route==='preferences') return <Preferences onBack={()=>setRoute('home')} onSave={()=>setRoute('home')} />;
+if(route==='contributions') return <Contributions onBack={()=>setRoute('home')} onOpenPlace={onOpenPlace} />;
+if(route==='settings') return <Settings onBack={()=>setRoute('home')} />;
+return <ProfileHome onNav={setRoute} onLogout={onExit} onBack={onExit} />;
+}
+window.ProfileFlow=ProfileFlow;

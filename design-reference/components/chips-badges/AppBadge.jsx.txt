@@ -1,0 +1,8 @@
+import React from 'react';
+import {AppText} from '../typography/AppText.jsx';
+const ICONS={gem:'\u2726',verified:'\u2713',family:'\u2302',accessible:'\u267F'};
+export function AppBadge({variant='gem',children}){
+return React.createElement('div',{style:{display:'inline-flex',alignItems:'center',gap:'var(--space-xs)',borderRadius:'var(--radius-full)',padding:'var(--space-xs) var(--space-sm)',background:'var(--secondary)',whiteSpace:'nowrap',flexShrink:0}},
+React.createElement('span',{style:{fontSize:'11px',color:'var(--on-primary)'}},ICONS[variant]),
+React.createElement(AppText,{variant:'labelSM',color:'onPrimary',style:{whiteSpace:'nowrap'}},children));
+}

@@ -1,0 +1,5 @@
+export interface ThemePickerProps {
+  themes: string[];
+  selected?: string[];
+  onToggle: (theme: string) => void;
+}

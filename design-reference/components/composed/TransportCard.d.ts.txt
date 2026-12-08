@@ -1,0 +1,7 @@
+export interface TransportCardProps {
+  mode?: 'walk'|'auto'|'train'|'cab';
+  time: string;
+  cost: number;
+  score?: number;
+  onPress?: () => void;
+}

@@ -1,44 +1,43 @@
-import '@/utils/polyfills'; // must stay first — see file
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   DarkTheme,
   DefaultTheme,
+  Stack,
   type Theme as NavigationTheme,
   ThemeProvider as NavThemeProvider,
-} from '@react-navigation/native';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
+  useRouter,
+  useSegments,
+} from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { vars } from 'nativewind';
-import { useEffect } from 'react';
-import { Platform, View } from 'react-native';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import '../global.css';
 
-import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Colors, type ColorScheme } from '@/constants/colors';
 import { ThemeProvider, useAppTheme } from '@/context/ThemeContext';
-import { useLocationStore } from '@/store/locationStore';
-import { useNavStore } from '@/store/navStore';
-import { installWebFonts } from '@/utils/webFonts';
+import { useAuthStore } from '@/store/authStore';
+import { AuthService } from '@/services/auth';
+import { usePreferences } from '@/hooks/useUser';
+import * as SplashScreen from 'expo-splash-screen';
+import { useEffect } from 'react';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { shouldRetryQuery } from '@/utils/queryPolicy';
 
 SplashScreen.preventAutoHideAsync();
-installWebFonts();
-
-// Dev-only (web): expose stores so the flow can be scripted from the browser console / tests.
-if (__DEV__ && Platform.OS === 'web') {
-  (globalThis as unknown as { __arnav: unknown }).__arnav = {
-    nav: useNavStore,
-    location: useLocationStore,
-  };
-}
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 5 * 60 * 1000 } },
+  defaultOptions: {
+    queries: {
+      retry: shouldRetryQuery,
+      gcTime: 30 * 60 * 1000,
+      staleTime: 5 * 60 * 1000,
+    },
+  },
 });
 
-// Same CSS-variable bridge as mobile-app/app/_layout.tsx, so NativeWind tokens resolve identically.
 function buildVars(scheme: ColorScheme) {
   const palette = Colors[scheme];
   const entries = (Object.entries(palette) as [string, string][]).map(([key, value]) => {
@@ -58,9 +57,51 @@ function RootLayoutInner() {
   const isDark = colorScheme === 'dark';
   const palette = Colors[colorScheme];
 
+  const isHydrated = useAuthStore((s) => s.isHydrated);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const segments = useSegments();
+  const router = useRouter();
+
+  // Only fetched once authenticated (see `enabled` below) — drives the
+  // first-time-onboarding redirect. Server-side (user_preferences.onboarded_at)
+  // rather than a client AsyncStorage flag, so it survives reinstall/relogin
+  // elsewhere.
+  const { data: prefsRes, isSuccess: prefsLoaded } = usePreferences({ enabled: isAuthenticated });
+
+  // Initialize Auth
   useEffect(() => {
-    SplashScreen.hideAsync();
+    const sub = AuthService.initializeAuthListener();
+    return () => sub?.unsubscribe();
   }, []);
+
+  // Auth Guard Routing
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    const inAuthGroup = segments[0] === '(auth)';
+    // register.tsx sends new signups straight here; also where a returning
+    // user who never finished onboarding gets redirected below — either way,
+    // it's the one (auth) screen an authenticated user is allowed to be on.
+    const onOnboarding = inAuthGroup && (segments as string[])[1] === 'onboarding';
+
+    if (!isAuthenticated && !inAuthGroup) {
+      router.replace('/(auth)/login');
+    } else if (isAuthenticated && inAuthGroup && !onOnboarding) {
+      router.replace('/(tabs)');
+    } else if (isAuthenticated && !segments[0]) {
+      // Handles the index route when authenticated
+      router.replace('/(tabs)');
+    } else if (isAuthenticated && !inAuthGroup && prefsLoaded && !prefsRes?.data?.onboarded_at) {
+      router.replace('/(auth)/onboarding');
+    }
+  }, [isHydrated, isAuthenticated, segments, router, prefsLoaded, prefsRes]);
+
+  // Hide splash when hydrated
+  useEffect(() => {
+    if (isHydrated) {
+      SplashScreen.hideAsync();
+    }
+  }, [isHydrated]);
 
   const navigationTheme: NavigationTheme = {
     ...(isDark ? DarkTheme : DefaultTheme),
@@ -77,9 +118,20 @@ function RootLayoutInner() {
 
   return (
     <NavThemeProvider value={navigationTheme}>
+      {/* This View's className controls NativeWind dark-mode for the whole tree */}
       <View className={`flex-1 ${isDark ? 'dark' : ''}`} style={themeVars[colorScheme]}>
-        <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }} />
-        <StatusBar style={isDark ? 'light' : 'dark'} translucent />
+        {/* BottomSheetModalProvider must live INSIDE the vars View so portals inherit CSS vars */}
+        <BottomSheetModalProvider>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              animation: 'slide_from_right',
+              gestureEnabled: true,
+              fullScreenGestureEnabled: true,
+            }}
+          />
+          <StatusBar style={isDark ? 'light' : 'dark'} />
+        </BottomSheetModalProvider>
       </View>
     </NavThemeProvider>
   );

@@ -1,0 +1,7 @@
+export interface AppChipProps {
+  mode?: 'filter'|'tag'|'score';
+  active?: boolean;
+  score?: string | number;
+  onClick?: () => void;
+  children?: React.ReactNode;
+}

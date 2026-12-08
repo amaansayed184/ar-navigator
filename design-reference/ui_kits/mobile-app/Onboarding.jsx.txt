@@ -1,0 +1,20 @@
+const {AppText,AppButton,ThemePicker}=window.UrbanExplorerDesignSystem_c80449;
+const ONBOARDING_THEMES=['Beach','Museum','Temple / Spiritual','Street food','Nightlife','Shopping','History','Nature & Parks','Photography','Hidden gems'];
+function Onboarding({onFinish,onSkip}){
+const [selected,setSelected]=React.useState([]);
+const toggle=t=>setSelected(s=>s.includes(t)?s.filter(x=>x!==t):[...s,t]);
+return <div className="scr" style={{display:'flex',flexDirection:'column',padding:'48px 24px 24px',boxSizing:'border-box',gap:24}}>
+<div style={{display:'flex',flexDirection:'column',gap:8}}>
+<AppText variant="titleLG" color="onSurface">What kind of places do you love?</AppText>
+<AppText variant="bodyMD" color="onSurfaceMuted">We'll use this to recommend spots you'll actually like.</AppText>
+</div>
+<ThemePicker themes={ONBOARDING_THEMES} selected={selected} onToggle={toggle} />
+<div style={{flex:1}}></div>
+<div style={{display:'flex',flexDirection:'column',gap:12,alignItems:'center'}}>
+{selected.length===0 && <AppText variant="labelMD" color="onSurfaceMuted">Pick a few to continue, or skip for now</AppText>}
+<AppButton variant="primary" size="lg" onClick={()=>onFinish(selected)} style={{width:'100%'}}>{selected.length?'Continue':'Continue anyway'}</AppButton>
+<AppButton variant="ghost" size="sm" onClick={()=>onSkip()}>Skip for now</AppButton>
+</div>
+</div>;
+}
+window.Onboarding=Onboarding;

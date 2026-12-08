@@ -12,7 +12,7 @@ export function NoDestination({ mode }: { mode: '3D' | 'AR' }) {
       icon={IconMapPin}
       title="No destination yet"
       message={`Choose where you want to go, then start ${mode === '3D' ? '3D navigation' : 'AR navigation'}.`}
-      action={{ label: 'Choose a destination', onPress: () => router.navigate('/') }}
+      action={{ label: 'Choose a destination', onPress: () => router.navigate('/(tabs)/ar') }}
     />
   );
 }

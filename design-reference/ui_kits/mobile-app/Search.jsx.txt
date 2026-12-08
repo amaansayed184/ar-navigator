@@ -1,0 +1,22 @@
+const {AppText,AppInput,AppChip,PlaceCard}=window.UrbanExplorerDesignSystem_c80449;
+const RESULTS=[
+{name:'Bandra Fort',category:'Landmark',distance:'1.2km',rating:4.4,ratingCount:892,verified:true},
+{name:'Carter Road Promenade',category:'Waterfront',distance:'0.8km',rating:4.5,ratingCount:1204},
+{name:'Chor Bazaar',category:'Market',distance:'5km',rating:4.3,gem:true},
+];
+function Search({onOpen}){
+const [q,setQ]=React.useState('');
+const [filter,setFilter]=React.useState(null);
+return <div className="scr" style={{paddingBottom:94,boxSizing:'border-box'}}>
+<div style={{position:'sticky',top:0,background:'var(--bg)',padding:'20px 16px 12px',zIndex:1,display:'flex',flexDirection:'column',gap:12}}>
+<AppInput placeholder="Search places in Mumbai" value={q} onChange={e=>setQ(e.target.value)} />
+<div style={{display:'flex',gap:8,overflowX:'auto'}}>
+{['Open now','Nature','Free entry'].map(f=><AppChip key={f} mode="filter" active={filter===f} onClick={()=>setFilter(filter===f?null:f)}>{f}</AppChip>)}
+</div>
+</div>
+<div style={{display:'flex',flexDirection:'column',gap:12,padding:'8px 16px'}}>
+{RESULTS.map(p=><PlaceCard key={p.name} layout="list" onPress={()=>onOpen(p)} {...p} />)}
+</div>
+</div>;
+}
+window.Search=Search;

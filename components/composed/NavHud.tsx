@@ -371,10 +371,13 @@ function Chip({ label, tone }: { label: string; tone: 'ok' | 'muted' | 'warning'
 /** Full-screen success state. */
 export function ArrivalCard({
   name,
+  nextName,
   onDone,
   onRestart,
 }: {
   name: string;
+  /** the next itinerary stop, if any — the primary button then continues the trip */
+  nextName?: string | null;
   onDone: () => void;
   onRestart: () => void;
 }) {
@@ -422,7 +425,7 @@ export function ArrivalCard({
         </AppText>
         <View className="w-full gap-sm pt-sm">
           <AppButton fullWidth onPress={onDone}>
-            Done
+            {nextName ? `Next stop: ${nextName}` : 'Done'}
           </AppButton>
           <AppButton fullWidth variant="secondary" onPress={onRestart}>
             Navigate again

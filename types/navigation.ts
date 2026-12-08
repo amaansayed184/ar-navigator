@@ -13,6 +13,9 @@ export interface Place {
   latitude: number;
   longitude: number;
   category?: string | null;
+  /** Google rating (0-5) and number of reviews, when the place has them */
+  rating?: number | null;
+  reviewCount?: number | null;
   /** where this destination came from (sample list, search, dropped pin, later: IPD-27 backend) */
   source: 'sample' | 'search' | 'pin' | 'ipd27';
 }

@@ -203,8 +203,8 @@ export const ArOverlay = memo(function ArOverlay({
     const m = mag.value;
     const o = orientationFromGravityMag(u[0]!, u[1]!, u[2]!, m[0]!, m[1]!, m[2]!);
     if (!o) return;
-    q.value = o;
-    source.value = 'gravity+compass';
+    q.set(o);
+    source.set('gravity+compass');
   };
   useAnimatedReaction(
     () => gravity.sensor.value,
@@ -227,7 +227,7 @@ export const ArOverlay = memo(function ArOverlay({
       const m = mag.value;
       const first = m[0] === 0 && m[1] === 0 && m[2] === 0;
       const k = first ? 1 : 0.1; // the magnetometer is the noisiest
-      mag.value = [m[0]! + (f.x - m[0]!) * k, m[1]! + (f.y - m[1]!) * k, m[2]! + (f.z - m[2]!) * k];
+      mag.set([m[0]! + (f.x - m[0]!) * k, m[1]! + (f.y - m[1]!) * k, m[2]! + (f.z - m[2]!) * k]);
       fallback();
     },
   );
@@ -246,7 +246,7 @@ export const ArOverlay = memo(function ArOverlay({
 
   // ---- ground arrows: projected + built into 3 Skia paths (near / mid / far) per frame ----
   const paths = useDerivedValue(() => {
-    const out = [Skia.Path.Make(), Skia.Path.Make(), Skia.Path.Make()];
+    const out = [Skia.PathBuilder.Make(), Skia.PathBuilder.Make(), Skia.PathBuilder.Make()];
     const a = arrowsSV.value;
     const s = size.value;
     const rot = q.value;
@@ -286,7 +286,7 @@ export const ArOverlay = memo(function ArOverlay({
       for (let v = 1; v < px.length; v++) path.lineTo(px[v]!, py[v]!);
       path.close();
     }
-    return out;
+    return out.map((builder) => builder.detach());
   });
   const nearPath = useDerivedValue<SkPath>(() => paths.value[0]!);
   const midPath = useDerivedValue<SkPath>(() => paths.value[1]!);
@@ -306,7 +306,7 @@ export const ArOverlay = memo(function ArOverlay({
       style={StyleSheet.absoluteFill}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout;
-        size.value = { width, height, focal: focalFromFov(height, VERTICAL_FOV_DEG) };
+        size.set({ width, height, focal: focalFromFov(height, VERTICAL_FOV_DEG) });
       }}
     >
       <Canvas style={StyleSheet.absoluteFill}>

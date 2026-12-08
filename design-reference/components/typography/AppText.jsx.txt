@@ -1,0 +1,17 @@
+import React from 'react';
+const VARIANTS={
+display:{fontFamily:'var(--font-display)',fontSize:'var(--fs-display)',fontWeight:'var(--fw-display)',lineHeight:'var(--lh-display)'},
+titleLG:{fontFamily:'var(--font-display)',fontSize:'var(--fs-title-lg)',fontWeight:'var(--fw-title-lg)',lineHeight:'var(--lh-title-lg)'},
+titleMD:{fontFamily:'var(--font-display)',fontSize:'var(--fs-title-md)',fontWeight:'var(--fw-title-md)',lineHeight:'var(--lh-title-md)'},
+titleSM:{fontFamily:'var(--font-display)',fontSize:'var(--fs-title-sm)',fontWeight:'var(--fw-title-sm)',lineHeight:'var(--lh-title-sm)'},
+bodyLG:{fontFamily:'var(--font-body)',fontSize:'var(--fs-body-lg)',fontWeight:'var(--fw-body-lg)',lineHeight:'var(--lh-body-lg)'},
+bodyMD:{fontFamily:'var(--font-body)',fontSize:'var(--fs-body-md)',fontWeight:'var(--fw-body-md)',lineHeight:'var(--lh-body-md)'},
+bodySM:{fontFamily:'var(--font-body)',fontSize:'var(--fs-body-sm)',fontWeight:'var(--fw-body-sm)',lineHeight:'var(--lh-body-sm)'},
+labelMD:{fontFamily:'var(--font-body)',fontSize:'var(--fs-label-md)',fontWeight:'var(--fw-label-md)',lineHeight:'var(--lh-label-md)'},
+labelSM:{fontFamily:'var(--font-body)',fontSize:'var(--fs-label-sm)',fontWeight:'var(--fw-label-sm)',lineHeight:'var(--lh-label-sm)'},
+};
+const COLORS={onBackground:'var(--on-bg)',onSurface:'var(--on-surface)',onSurfaceMuted:'var(--on-surface-muted)',onPrimary:'var(--on-primary)',primary:'var(--primary)',secondary:'var(--secondary)',error:'var(--error)'};
+export function AppText({variant='bodyMD',color='onSurface',as,children,style}){
+const Tag=as||(variant.startsWith('title')||variant==='display'?'h2':'span');
+return React.createElement(Tag,{style:{margin:0,color:COLORS[color]||color,...VARIANTS[variant],...style}},children);
+}

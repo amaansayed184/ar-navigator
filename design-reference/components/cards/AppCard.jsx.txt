@@ -1,0 +1,12 @@
+import React from 'react';
+export function AppCard({variant='default',onPress,children,style}){
+const [pressed,setPressed]=React.useState(false);
+const base={borderRadius:'var(--radius-lg)',padding:'var(--space-md)',transition:'transform var(--duration-fast) var(--ease-standard)',transform:pressed?'scale(var(--press-scale))':'scale(1)',cursor:onPress?'pointer':'default'};
+const styles={
+default:{background:'var(--surface-raised)'},
+flat:{background:'var(--bg)'},
+outlined:{background:'var(--surface)',border:'1px solid var(--outline)'},
+};
+const props=onPress?{onClick:onPress,onMouseDown:()=>setPressed(true),onMouseUp:()=>setPressed(false),onMouseLeave:()=>setPressed(false)}:{};
+return React.createElement('div',{...props,style:{...base,...styles[variant],...style}},children);
+}

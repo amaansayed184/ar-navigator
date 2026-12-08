@@ -1,0 +1,206 @@
+const {AppText,AppButton,AppCard,AppChip,AppInput,PlaceCard,TransportCard}=window.UrbanExplorerDesignSystem_c80449;
+const POOL=[
+{name:'Bandra Fort',category:'Landmark',distance:'1.2km',rating:4.4,ratingCount:892,verified:true},
+{name:'Carter Road Promenade',category:'Waterfront',distance:'0.8km',rating:4.5,ratingCount:1204},
+{name:'Elephanta Caves',category:'Heritage',distance:'12km',rating:4.5},
+{name:'Sanjay Gandhi NP',category:'Nature',distance:'8km',rating:4.6,gem:true},
+{name:'Chor Bazaar',category:'Market',distance:'5km',rating:4.3,gem:true},
+];
+const ITINERARY_THEMES=['Nature','History','Food','Nightlife','Art'];
+let uid=100;
+
+function Field({label,children}){
+return <div style={{display:'flex',flexDirection:'column',gap:6}}>
+<AppText variant="labelMD" color="onSurfaceMuted">{label}</AppText>{children}</div>;
+}
+function PaceChips({pace,setPace}){
+return <div style={{display:'flex',gap:8}}>
+{['Relaxed','Packed'].map(p=><AppChip key={p} mode="filter" active={pace===p} onClick={()=>setPace(p)}>{p}</AppChip>)}
+</div>;
+}
+function ThemeChips({themes,setThemes}){
+const toggle=t=>setThemes(themes.includes(t)?themes.filter(x=>x!==t):[...themes,t]);
+return <div style={{display:'flex',gap:8,overflowX:'auto'}}>
+{ITINERARY_THEMES.map(t=><AppChip key={t} mode="filter" active={themes.includes(t)} onClick={()=>toggle(t)}>{t}</AppChip>)}
+</div>;
+}
+
+function StopPicker({onAdd,onClose}){
+const [q,setQ]=React.useState('');
+const results=POOL.filter(p=>p.name.toLowerCase().includes(q.toLowerCase()));
+return <div style={{position:'absolute',inset:0,background:'var(--bg)',zIndex:5,display:'flex',flexDirection:'column',paddingBottom:78}}>
+<div style={{padding:'20px 16px 12px',display:'flex',alignItems:'center',gap:12}}>
+<span onClick={onClose} style={{cursor:'pointer',color:'var(--on-surface)'}}>&#8592;</span>
+<AppText variant="titleSM" color="onSurface">Add a stop</AppText>
+</div>
+<div style={{padding:'0 16px 12px'}}><AppInput placeholder="Search places" value={q} onChange={e=>setQ(e.target.value)} /></div>
+<div style={{display:'flex',flexDirection:'column',gap:12,padding:'0 16px',overflowY:'auto'}}>
+{results.map(p=><PlaceCard key={p.name} layout="list" onPress={()=>onAdd(p)} {...p} />)}
+</div>
+</div>;
+}
+
+function StopRow({stop,onRemove,onOpen}){
+return <div style={{display:'flex',alignItems:'center',gap:8,padding:'0 16px'}}>
+<span style={{color:'var(--on-surface-muted)',cursor:'grab'}}>&#9776;</span>
+<div style={{flex:1}}><PlaceCard layout="list" onPress={onOpen?()=>onOpen(stop):undefined} category={`${stop.time||'—'} · ${stop.category}`} name={stop.name} distance={stop.distance} rating={stop.rating} gem={stop.gem} verified={stop.verified} /></div>
+<span onClick={()=>onRemove(stop.uid)} style={{color:'var(--on-surface-muted)',cursor:'pointer',padding:4}}>&times;</span>
+</div>;
+}
+
+function ItineraryList({itineraries,onOpen,onDelete,onGenerate,onCreate}){
+const empty=itineraries.length===0;
+return <div className="scr" style={{paddingBottom:94,boxSizing:'border-box'}}>
+<div style={{padding:'20px 16px 4px'}}>
+<AppText variant="titleLG" color="onSurface">Itinerary</AppText>
+</div>
+<div style={{display:'flex',gap:8,padding:'12px 16px'}}>
+<AppButton variant="primary" size="md" onClick={onGenerate}>Generate with AI</AppButton>
+<AppButton variant="secondary" size="md" onClick={onCreate}>Create manually</AppButton>
+</div>
+{empty ? <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:12,padding:'40px 24px'}}>
+<div style={{width:160,height:120,borderRadius:'var(--radius-lg)',background:'var(--surface-subtle)',display:'flex',alignItems:'center',justifyContent:'center'}}>
+<AppText variant="labelSM" color="onSurfaceMuted">illustration placeholder</AppText></div>
+<AppText variant="bodyMD" color="onSurfaceMuted" style={{textAlign:'center'}}>No itineraries yet — let AI plan one, or build it yourself.</AppText>
+</div> :
+<div style={{display:'flex',flexDirection:'column',gap:12,padding:'0 16px'}}>
+{itineraries.map(it=><AppCard key={it.id} variant="default" onPress={()=>onOpen(it)} style={{display:'flex',flexDirection:'column',gap:8}}>
+<div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start'}}>
+<div>
+<AppText variant="titleSM" color="onSurface">{it.title}</AppText>
+<AppText variant="labelSM" color="onSurfaceMuted">{`${it.date} · ${it.stops.length} places`}</AppText>
+</div>
+<div style={{display:'flex',gap:8,alignItems:'center'}}>
+<AppChip mode="tag">{it.status}</AppChip>
+<span onClick={e=>{e.stopPropagation();onDelete(it.id);}} style={{color:'var(--on-surface-muted)',cursor:'pointer',padding:4}}>&times;</span>
+</div>
+</div>
+<div style={{display:'flex'}}>
+{it.stops.slice(0,4).map((s,i)=><div key={i} style={{width:36,height:36,borderRadius:8,background:'var(--surface-subtle)',marginLeft:i?-10:0,border:'2px solid var(--bg)'}}></div>)}
+</div>
+</AppCard>)}
+</div>}
+</div>;
+}
+
+function ItineraryGenerate({onSave,seedPlaces=[]}){
+const [stage,setStage]=React.useState('intake');
+const [days,setDays]=React.useState(2);
+const [area,setArea]=React.useState('');
+const [pace,setPace]=React.useState('Relaxed');
+const [themes,setThemes]=React.useState([]);
+const [stops,setStops]=React.useState([]);
+const [msgs,setMsgs]=React.useState([]);
+const [chat,setChat]=React.useState('');
+const generate=()=>{
+setStage('loading');
+setTimeout(()=>{
+const base=(seedPlaces.length?seedPlaces:POOL.slice(0,3)).map((p,i)=>({...p,uid:uid++,time:['9:00 AM','12:30 PM','4:00 PM'][i]||'TBD'}));
+setStops(base);setStage('refine');
+},1200);
+};
+const sendTweak=()=>{
+if(!chat.trim())return;
+setMsgs(m=>[...m,chat]);
+setChat('');
+};
+return <div className="scr" style={{paddingBottom:94,boxSizing:'border-box',display:'flex',flexDirection:'column'}}>
+<div style={{padding:'20px 16px 4px'}}><AppText variant="titleLG" color="onSurface">Generate with AI</AppText></div>
+{stage==='intake' && <div style={{display:'flex',flexDirection:'column',gap:16,padding:16}}>
+<Field label="Trip length (days)"><AppInput value={days} onChange={e=>setDays(e.target.value)} type="number" /></Field>
+<Field label="Starting area"><AppInput placeholder="e.g. Bandra" value={area} onChange={e=>setArea(e.target.value)} /></Field>
+<Field label="Pace"><PaceChips pace={pace} setPace={setPace} /></Field>
+<Field label="Themes"><ThemeChips themes={themes} setThemes={setThemes} /></Field>
+<AppButton variant="primary" size="lg" onClick={generate}>Generate itinerary</AppButton>
+</div>}
+{stage==='loading' && <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:12,padding:60}}>
+<AppText variant="bodyMD" color="onSurfaceMuted">Planning your trip...</AppText></div>}
+{stage==='refine' && <>
+<div style={{display:'flex',flexDirection:'column',gap:10,padding:'8px 0',flex:1,overflowY:'auto'}}>
+{stops.map(s=><StopRow key={s.uid} stop={s} onRemove={id=>setStops(st=>st.filter(x=>x.uid!==id))} />)}
+{msgs.map((m,i)=><AppText key={i} variant="labelSM" color="onSurfaceMuted" style={{padding:'0 16px'}}>&#8226; applied: "{m}"</AppText>)}
+</div>
+<div style={{padding:12,display:'flex',gap:8,borderTop:'1px solid var(--outline)'}}>
+<div style={{flex:1}}><AppInput placeholder="e.g. swap the museum for something outdoors" value={chat} onChange={e=>setChat(e.target.value)} /></div>
+<AppButton variant="secondary" size="md" onClick={sendTweak}>Send</AppButton>
+</div>
+<div style={{padding:'0 16px 12px'}}><AppButton variant="primary" size="lg" onClick={()=>onSave({id:'it'+uid++,title:`${days}-day ${area||'Mumbai'} trip`,date:'This weekend',status:'Draft',pace,stops})}>Save itinerary</AppButton></div>
+</>}
+</div>;
+}
+
+function ItineraryCreate({onSave}){
+const [title,setTitle]=React.useState('');
+const [date,setDate]=React.useState('');
+const [pace,setPace]=React.useState('Relaxed');
+const [stops,setStops]=React.useState([]);
+const [picking,setPicking]=React.useState(false);
+return <div className="scr" style={{paddingBottom:94,boxSizing:'border-box',position:'relative'}}>
+<div style={{padding:'20px 16px 4px'}}><AppText variant="titleLG" color="onSurface">Create manually</AppText></div>
+<div style={{display:'flex',flexDirection:'column',gap:16,padding:16}}>
+<Field label="Title"><AppInput placeholder="e.g. Weekend in Mumbai" value={title} onChange={e=>setTitle(e.target.value)} /></Field>
+<Field label="Date"><AppInput placeholder="Add date" value={date} onChange={e=>setDate(e.target.value)} /></Field>
+<Field label="Pace"><PaceChips pace={pace} setPace={setPace} /></Field>
+</div>
+<div style={{padding:'0 16px 8px'}}><AppButton variant="secondary" size="md" onClick={()=>setPicking(true)}>Add stops</AppButton></div>
+<div style={{display:'flex',flexDirection:'column',gap:10}}>
+{stops.map(s=><StopRow key={s.uid} stop={s} onRemove={id=>setStops(st=>st.filter(x=>x.uid!==id))} />)}
+</div>
+<div style={{padding:16}}><AppButton variant="primary" size="lg" disabled={stops.length===0} onClick={()=>onSave({id:'it'+uid++,title:title||'Untitled trip',date:date||'No date set',status:'Draft',pace,stops})}>Save itinerary</AppButton></div>
+{picking && <StopPicker onClose={()=>setPicking(false)} onAdd={p=>{setStops(st=>[...st,{...p,uid:uid++,time:'TBD'}]);setPicking(false);}} />}
+</div>;
+}
+
+function ItineraryDetail({itinerary,onBack,onOpenPlace,onDelete,onUpdate}){
+const [editing,setEditing]=React.useState(false);
+const [picking,setPicking]=React.useState(false);
+const [title,setTitle]=React.useState(itinerary.title);
+const [date,setDate]=React.useState(itinerary.date);
+const stops=itinerary.stops;
+const setStops=fn=>onUpdate({...itinerary,stops:fn(stops)});
+return <div className="scr" style={{paddingBottom:94,boxSizing:'border-box',position:'relative'}}>
+<div style={{padding:'20px 16px 8px',display:'flex',alignItems:'flex-start',gap:12}}>
+<span onClick={onBack} style={{cursor:'pointer'}}>&#8592;</span>
+<div style={{flex:1}}>
+{editing ? <div style={{display:'flex',flexDirection:'column',gap:8}}>
+<AppInput value={title} onChange={e=>setTitle(e.target.value)} />
+<AppInput value={date} onChange={e=>setDate(e.target.value)} />
+<AppButton variant="primary" size="sm" onClick={()=>{onUpdate({...itinerary,title,date});setEditing(false);}}>Done</AppButton>
+</div> : <>
+<AppText variant="titleLG" color="onSurface">{itinerary.title}</AppText>
+<AppText variant="labelSM" color="onSurfaceMuted">{`${itinerary.date} · ${itinerary.pace}`}</AppText>
+</>}
+</div>
+{!editing && <span onClick={()=>setEditing(true)} style={{cursor:'pointer',color:'var(--on-surface-muted)'}}>&#9998;</span>}
+</div>
+<div style={{display:'flex',flexDirection:'column',gap:0,padding:'8px 0'}}>
+{stops.map((s,i)=><React.Fragment key={s.uid}>
+<StopRow stop={s} onRemove={id=>setStops(st=>st.filter(x=>x.uid!==id))} onOpen={onOpenPlace} />
+{i<stops.length-1 && <div style={{padding:'8px 16px 8px 40px'}}><TransportCard mode="auto" time="15 min" cost={60} /></div>}
+</React.Fragment>)}
+</div>
+<div style={{padding:16}}><AppButton variant="secondary" size="md" onClick={()=>setPicking(true)}>Add a stop</AppButton></div>
+<div style={{padding:'16px',display:'flex',flexDirection:'column',gap:8}}>
+<AppButton variant="primary" size="lg">Start trip</AppButton>
+<AppButton variant="ghost" size="md" onClick={()=>{if(confirm('Delete this itinerary?'))onDelete(itinerary.id);}}>Delete itinerary</AppButton>
+</div>
+{picking && <StopPicker onClose={()=>setPicking(false)} onAdd={p=>{setStops(st=>[...st,{...p,uid:uid++,time:'TBD'}]);setPicking(false);}} />}
+</div>;
+}
+
+function ItineraryFlow({onOpenPlace}){
+const [itineraries,setItineraries]=React.useState([
+{id:'it1',title:'Weekend in South Mumbai',date:'Aug 15\u201316',status:'Upcoming',pace:'Relaxed',
+stops:[{...POOL[0],uid:uid++,time:'9:00 AM'},{...POOL[1],uid:uid++,time:'12:00 PM'},{...POOL[2],uid:uid++,time:'3:30 PM'}]},
+]);
+const [route,setRoute]=React.useState('list');
+const [active,setActive]=React.useState(null);
+const save=it=>{setItineraries(l=>[...l,it]);setActive(it);setRoute('detail');};
+const del=id=>{setItineraries(l=>l.filter(x=>x.id!==id));setRoute('list');};
+const update=it=>{setItineraries(l=>l.map(x=>x.id===it.id?it:x));setActive(it);};
+if(route==='generate') return <ItineraryGenerate onSave={save} />;
+if(route==='create') return <ItineraryCreate onSave={save} />;
+if(route==='detail' && active) return <ItineraryDetail itinerary={active} onBack={()=>setRoute('list')} onOpenPlace={onOpenPlace} onDelete={del} onUpdate={update} />;
+return <ItineraryList itineraries={itineraries} onOpen={it=>{setActive(it);setRoute('detail');}} onDelete={del} onGenerate={()=>setRoute('generate')} onCreate={()=>setRoute('create')} />;
+}
+window.ItineraryFlow=ItineraryFlow;

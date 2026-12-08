@@ -1,0 +1,5 @@
+import React from 'react';
+export function RatingRow({rating,count}){
+return React.createElement('span',{style:{fontFamily:'var(--font-body)',fontSize:'var(--fs-body-sm)',color:'var(--on-surface)'}},
+`\u2605 ${rating.toFixed(1)}${count!=null?` (${count})`:''}`);
+}

@@ -5,6 +5,16 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useLocationStore } from '@/store/locationStore';
 
+/**
+ * Test mode (`EXPO_PUBLIC_MOCK_LOCATION=true`, same switch as the Explore tab): the position is
+ * pinned to the mock coordinates instead of GPS; the compass still runs so the 3D / AR views turn.
+ */
+const MOCK = process.env.EXPO_PUBLIC_MOCK_LOCATION === 'true';
+const MOCK_POINT = {
+  lat: Number(process.env.EXPO_PUBLIC_MOCK_LAT ?? 19.1071),
+  lng: Number(process.env.EXPO_PUBLIC_MOCK_LNG ?? 72.8371),
+};
+
 let subscriptions: { remove(): void }[] = [];
 let starting = false;
 let lastHeadingAt = 0;
@@ -15,56 +25,66 @@ export async function startLocationTracking(): Promise<void> {
   if (starting || subscriptions.length) return;
   starting = true;
   try {
-    const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') {
+    if (MOCK) {
       set({
-        permission: 'denied',
-        error: canAskAgain
-          ? 'Location permission is needed to find a route from where you are.'
-          : 'Location is blocked for this app. Enable it in Settings → Apps → Permissions → Location.',
+        permission: 'granted',
+        error: null,
+        fix: { ...MOCK_POINT, accuracy: 5, time: Date.now(), speed: null, course: null },
       });
-      return;
-    }
-    set({ permission: 'granted', error: null });
+    } else {
+      const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        set({
+          permission: 'denied',
+          error: canAskAgain
+            ? 'Location permission is needed to find a route from where you are.'
+            : 'Location is blocked for this app. Enable it in Settings → Apps → Permissions → Location.',
+        });
+        return;
+      }
+      set({ permission: 'granted', error: null });
 
-    // start from the phone's last known position (instant) while GPS warms up
-    const last = await Location.getLastKnownPositionAsync({ maxAge: 2 * 60_000 }).catch(() => null);
-    if (last && !useLocationStore.getState().fix) {
-      set({
-        fix: {
-          lat: last.coords.latitude,
-          lng: last.coords.longitude,
-          accuracy: Math.max(last.coords.accuracy ?? 50, 30.5), // never precise enough to freeze a route origin
-          time: last.timestamp,
-          speed: null,
-          course: null,
-        },
-      });
-    }
+      // start from the phone's last known position (instant) while GPS warms up
+      const last = await Location.getLastKnownPositionAsync({ maxAge: 2 * 60_000 }).catch(
+        () => null,
+      );
+      if (last && !useLocationStore.getState().fix) {
+        set({
+          fix: {
+            lat: last.coords.latitude,
+            lng: last.coords.longitude,
+            accuracy: Math.max(last.coords.accuracy ?? 50, 30.5), // never precise enough to freeze a route origin
+            time: last.timestamp,
+            speed: null,
+            course: null,
+          },
+        });
+      }
 
-    subscriptions.push(
-      await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.BestForNavigation,
-          timeInterval: 1000,
-          // 0 = a fix every second even when standing still, so accuracy can improve before you move
-          distanceInterval: 0,
-        },
-        (pos) =>
-          set({
-            fix: {
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              accuracy: pos.coords.accuracy ?? 50,
-              time: pos.timestamp,
-              speed: pos.coords.speed != null && pos.coords.speed >= 0 ? pos.coords.speed : null,
-              course:
-                pos.coords.heading != null && pos.coords.heading >= 0 ? pos.coords.heading : null,
-            },
-            error: null,
-          }),
-      ),
-    );
+      subscriptions.push(
+        await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.BestForNavigation,
+            timeInterval: 1000,
+            // 0 = a fix every second even when standing still, so accuracy can improve before you move
+            distanceInterval: 0,
+          },
+          (pos) =>
+            set({
+              fix: {
+                lat: pos.coords.latitude,
+                lng: pos.coords.longitude,
+                accuracy: pos.coords.accuracy ?? 50,
+                time: pos.timestamp,
+                speed: pos.coords.speed != null && pos.coords.speed >= 0 ? pos.coords.speed : null,
+                course:
+                  pos.coords.heading != null && pos.coords.heading >= 0 ? pos.coords.heading : null,
+              },
+              error: null,
+            }),
+        ),
+      );
+    }
 
     // The compass isn't available in web browsers through expo-location.
     if (Platform.OS !== 'web') {

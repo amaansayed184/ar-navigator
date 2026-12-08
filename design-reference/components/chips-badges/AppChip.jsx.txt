@@ -1,0 +1,8 @@
+import React from 'react';
+import {AppText} from '../typography/AppText.jsx';
+export function AppChip({mode='tag',active=false,score,onClick,children}){
+const base={display:'inline-flex',alignItems:'center',gap:'var(--space-xs)',borderRadius:'var(--radius-full)',padding:'var(--space-xs) var(--space-md)',border:'1px solid var(--outline)',background:active?'var(--primary)':'var(--surface)',cursor:mode==='filter'?'pointer':'default',transition:'transform var(--duration-fast) var(--ease-standard)',whiteSpace:'nowrap',flexShrink:0};
+return React.createElement('div',{onClick:mode==='filter'?onClick:undefined,style:base,onMouseDown:e=>{if(mode==='filter')e.currentTarget.style.transform='scale(var(--press-scale))'},onMouseUp:e=>{e.currentTarget.style.transform='scale(1)'}},
+React.createElement(AppText,{variant:'labelMD',color:active?'onPrimary':'onSurface'},children),
+mode==='score'&&score!=null&&React.createElement(AppText,{variant:'labelSM',color:active?'onPrimary':'onSurfaceMuted'},score));
+}

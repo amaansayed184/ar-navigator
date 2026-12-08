@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useNavigation } from '@react-navigation/native';
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -7,7 +6,7 @@ import {
   IconRotateClockwise,
 } from '@tabler/icons-react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -16,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrivalCard, NavBottomCard, NavInstructionCard } from '@/components/composed/NavHud';
 import { AppText } from '@/components/primitives/AppText';
 import { EmptyState } from '@/components/primitives/EmptyState';
+import { ErrorState } from '@/components/primitives/ErrorState';
 import { Colors } from '@/constants/colors';
 import { Theme } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
@@ -69,6 +69,8 @@ export default function ArNavigator() {
 
   const loc = useLocation();
   const setDestination = useNavStore((s) => s.setDestination);
+  const nextStop = useNavStore((s) => s.nextStop);
+  const nextStopName = useNavStore((s) => s.queue[0]?.name ?? null);
   const routeQ = useWalkingRoute();
   const destination = routeQ.destination;
   const session = useNavigationSession(routeQ.data, destination);
@@ -220,6 +222,20 @@ export default function ArNavigator() {
 
   // ---------------- render ----------------
   if (!destination) return null;
+  if (routeQ.isError && !routeQ.data) {
+    return (
+      <View style={{ flex: 1, backgroundColor: palette.background }}>
+        <ErrorState
+          fullScreen
+          title="Could not load walking route"
+          message="Check your connection and try again."
+          onRetry={() => {
+            void routeQ.refetch();
+          }}
+        />
+      </View>
+    );
+  }
   if (!permission) {
     return (
       <View
@@ -240,7 +256,7 @@ export default function ArNavigator() {
           action={
             permission.canAskAgain
               ? { label: 'Allow camera', onPress: () => void requestPermission() }
-              : { label: 'Use 3D navigation', onPress: () => router.navigate('/(tabs)/navigate') }
+              : { label: 'Use 3D navigation', onPress: () => router.push('/nav/navigate') }
           }
         />
       </View>
@@ -257,7 +273,7 @@ export default function ArNavigator() {
   const showDirection = !!nav && !nav.arrived && Math.abs(bearing) > 40;
   const compassPoor = headingAccuracy != null && headingAccuracy < 2; // Android reports 0–3
 
-  const exit = () => router.navigate('/');
+  const exit = () => router.navigate('/(tabs)/ar');
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
@@ -425,9 +441,11 @@ export default function ArNavigator() {
       {nav?.arrived && (
         <ArrivalCard
           name={destination.name}
+          nextName={nextStopName}
           onDone={() => {
+            if (nextStop()) return; // the next leg starts from here
             setDestination(null);
-            router.navigate('/');
+            router.navigate('/(tabs)/ar');
           }}
           onRestart={() => engine?.reset()}
         />

@@ -20,6 +20,7 @@ import { Colors } from '@/constants/colors';
 import { useAppTheme } from '@/context/ThemeContext';
 import type { Place } from '@/types/navigation';
 import { formatDistance } from '@/utils/format';
+import { finiteNumber } from '@/utils/navPlace';
 
 function categoryIcon(category?: string | null): React.ComponentType<TablerIconProps> {
   switch (category) {
@@ -47,6 +48,8 @@ function categoryIcon(category?: string | null): React.ComponentType<TablerIconP
     case 'cafe':
     case 'restaurant':
     case 'fast_food':
+    case 'bakery':
+    case 'dessert':
       return IconCoffee;
     default:
       return IconMapPin;
@@ -64,6 +67,8 @@ interface DestinationRowProps {
 export function DestinationRow({ place, distanceMeters, onPress }: DestinationRowProps) {
   const { colorScheme } = useAppTheme();
   const palette = Colors[colorScheme];
+  const rating = finiteNumber(place.rating) ?? 0;
+  const reviewCount = finiteNumber(place.reviewCount) ?? 0;
   return (
     <AppCard
       variant="default"
@@ -84,6 +89,13 @@ export function DestinationRow({ place, distanceMeters, onPress }: DestinationRo
           <AppText variant="title-sm" numberOfLines={1}>
             {place.name}
           </AppText>
+          {rating > 0 && (
+            <AppText variant="label-sm" color="accent">
+              {`★ ${rating.toFixed(1)}`}
+              {reviewCount ? ` · ${reviewCount.toLocaleString('en-IN')} reviews` : ''}
+              {place.category ? ` · ${place.category.replace(/_/g, ' ')}` : ''}
+            </AppText>
+          )}
           {!!place.address && (
             <AppText variant="body-sm" color="muted" numberOfLines={1}>
               {place.address}

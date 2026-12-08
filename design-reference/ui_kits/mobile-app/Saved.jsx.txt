@@ -1,0 +1,71 @@
+const {AppText,AppButton,AppChip,PlaceCard}=window.UrbanExplorerDesignSystem_c80449;
+const SAVED_THEMES=['All','Nature','Heritage','Food','Market','Landmark'];
+const SAVED=[
+{id:'1',name:'Sanjay Gandhi NP',category:'Nature',distance:'8km',rating:4.6,ratingCount:1204,theme:'Nature',gem:true},
+{id:'2',name:'Elephanta Caves',category:'Heritage',distance:'12km',rating:4.5,ratingCount:980,theme:'Heritage'},
+{id:'3',name:'Bademiya Boti Kebab',category:'Food',distance:'3km',rating:4.4,ratingCount:2100,theme:'Food',priceLevel:2},
+{id:'4',name:'Chor Bazaar',category:'Market',distance:'5km',rating:4.3,ratingCount:640,theme:'Market',gem:true},
+{id:'5',name:'Bandra Bandstand Fort',category:'Landmark',distance:'1.2km',rating:4.4,ratingCount:892,theme:'Landmark',verified:true},
+];
+
+function HeartOverlay({onClick}){
+return <div onClick={e=>{e.stopPropagation();onClick();}} style={{position:'absolute',top:8,right:8,width:28,height:28,borderRadius:'50%',background:'var(--surface)',boxShadow:'var(--shadow-sm)',display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>
+<AppText variant="labelMD" color="error">♥</AppText></div>;
+}
+function SelectOverlay({checked,onClick}){
+return <div onClick={e=>{e.stopPropagation();onClick();}} style={{position:'absolute',top:8,right:8,width:24,height:24,borderRadius:'var(--radius-sm)',background:checked?'var(--primary)':'var(--surface)',border:'1px solid var(--outline)',boxShadow:'var(--shadow-sm)',display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>
+{checked && <AppText variant="labelSM" color="onPrimary">✓</AppText>}</div>;
+}
+function SavedCard({place,selectMode,selected,onToggle,onOpen,onUnsave}){
+return <div style={{position:'relative'}}>
+<PlaceCard layout="list" onPress={()=>selectMode?onToggle(place.id):onOpen(place)} {...place} />
+{selectMode ? <SelectOverlay checked={selected} onClick={()=>onToggle(place.id)} /> : <HeartOverlay onClick={()=>onUnsave(place.id)} />}
+</div>;
+}
+function EmptyState({onExplore}){
+return <div style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',flex:1,gap:16,padding:'0 32px',textAlign:'center'}}>
+<div style={{width:96,height:96,borderRadius:'50%',background:'var(--surface-subtle)',display:'flex',alignItems:'center',justifyContent:'center'}}>
+<AppText variant="titleLG" color="onSurfaceMuted">♡</AppText></div>
+<AppText variant="titleSM" color="onSurface" style={{textAlign:'center'}}>No saved places yet</AppText>
+<AppText variant="bodySM" color="onSurfaceMuted" style={{textAlign:'center'}}>Start saving places you like from Explore, and they'll show up here.</AppText>
+<AppButton variant="primary" size="md" onClick={onExplore}>Go to Explore</AppButton>
+</div>;
+}
+function Saved({onOpen,onExplore,onCreateItinerary}){
+const [theme,setTheme]=React.useState('All');
+const [selectMode,setSelectMode]=React.useState(false);
+const [selected,setSelected]=React.useState([]);
+const filtered=SAVED.filter(p=>theme==='All'||p.theme===theme);
+const [items,setItems]=React.useState(SAVED.map(p=>p.id));
+const visible=filtered.filter(p=>items.includes(p.id));
+function toggle(id){setSelected(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);}
+function unsave(id){setItems(i=>i.filter(x=>x!==id));}
+function removeSelected(){setItems(i=>i.filter(x=>!selected.includes(x)));setSelected([]);setSelectMode(false);}
+function exitSelect(){setSelectMode(false);setSelected([]);}
+return <div className="scr" style={{display:'flex',flexDirection:'column',paddingBottom:selectMode?154:78}}>
+<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'20px 16px 8px',flexShrink:0}}>
+<AppText variant="titleLG" color="onSurface">Saved</AppText>
+<AppButton variant="ghost" size="sm" onClick={()=>selectMode?exitSelect():setSelectMode(true)}>{selectMode?'Cancel':'Select'}</AppButton>
+</div>
+
+<div style={{display:'flex',gap:8,padding:'4px 16px 12px',overflowX:'auto',flexShrink:0}}>
+{SAVED_THEMES.map(t=><AppChip key={t} mode="filter" active={theme===t} onClick={()=>setTheme(t)}>{t}</AppChip>)}
+</div>
+
+{selectMode && <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'0 16px 12px',flexShrink:0}}>
+<AppText variant="labelMD" color="onSurfaceMuted">{selected.length} selected</AppText>
+<AppButton variant="ghost" size="sm" onClick={()=>setSelected(selected.length===visible.length?[]:visible.map(p=>p.id))}>{selected.length===visible.length?'Deselect all':'Select all'}</AppButton>
+</div>}
+
+{visible.length===0 ? <EmptyState onExplore={onExplore} /> :
+<div style={{display:'flex',flexDirection:'column',gap:12,padding:'0 16px'}}>
+{visible.map(p=><SavedCard key={p.id} place={p} selectMode={selectMode} selected={selected.includes(p.id)} onToggle={toggle} onOpen={onOpen} onUnsave={unsave} />)}
+</div>}
+
+{selectMode && <div style={{position:'absolute',left:0,right:0,bottom:78,padding:'12px 16px',background:'var(--surface)',boxShadow:'var(--shadow-lg)',display:'flex',gap:12}}>
+<AppButton variant="secondary" size="md" disabled={selected.length===0} onClick={removeSelected}>Remove selected</AppButton>
+<AppButton variant="primary" size="md" disabled={selected.length===0} onClick={()=>onCreateItinerary(SAVED.filter(p=>selected.includes(p.id)))}>Add to itinerary</AppButton>
+</div>}
+</div>;
+}
+window.Saved=Saved;

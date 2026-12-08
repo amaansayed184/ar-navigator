@@ -1,26 +1,30 @@
 import React, { useContext, useEffect, useMemo } from 'react';
 import { View, TouchableOpacity, useWindowDimensions } from 'react-native';
-import {
-  BottomTabBarHeightCallbackContext,
-  BottomTabBarProps,
-} from '@react-navigation/bottom-tabs';
+import { BottomTabBarHeightCallbackContext, BottomTabBarProps } from 'expo-router/js-tabs';
 import { AppText } from '@/components/primitives/AppText';
 import { AppIcon } from '@/components/primitives/AppIcon';
-import { IconMapPin, IconNavigation, IconAugmentedReality } from '@tabler/icons-react-native';
+import {
+  IconMapPin,
+  IconBookmark,
+  IconMapRoute,
+  IconAugmentedReality,
+} from '@tabler/icons-react-native';
 import Animated, { useAnimatedStyle, withTiming, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useAppTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/colors';
 
-export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { colorScheme } = useAppTheme();
 
-  // Copied from mobile-app's TabBar; this app has three tabs.
+  // The 4 visible tabs — 'search' and 'profile' are hidden
+  // tab-stack routes (href: null in app/(tabs)/_layout.tsx), reached by push,
+  // not shown here.
   const validRoutes = useMemo(
-    () => state.routes.filter((r) => ['index', 'navigate', 'ar'].includes(r.name)),
+    () => state.routes.filter((r) => ['index', 'saved', 'itinerary', 'ar'].includes(r.name)),
     [state.routes],
   );
 
@@ -74,8 +78,7 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       <View className="relative w-full flex-row pb-2 pt-3">
         <Animated.View
           className="absolute bottom-0 left-0 top-0 items-center justify-center pt-1"
-          // explicit absolute positioning: NativeWind's className isn't applied to Animated.View on web
-          style={[pillStyle, { zIndex: 0, position: 'absolute', top: 0, bottom: 0, left: 0 }]}
+          style={[pillStyle, { zIndex: 0 }]}
           pointerEvents="none"
         >
           <View
@@ -89,7 +92,7 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           const isFocused = state.routes[state.index].key === route.key;
 
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
@@ -97,19 +100,23 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
 
             if (!isFocused && !event.defaultPrevented) {
               Haptics.selectionAsync();
-              navigation.navigate(route.name, route.params);
+              navigateToTab(route.key);
             }
           };
 
           let TabIcon = IconMapPin;
           let label = 'Explore';
-          if (route.name === 'navigate') {
-            TabIcon = IconNavigation;
-            label = 'Navigate';
+          if (route.name === 'itinerary') {
+            TabIcon = IconMapRoute;
+            label = 'Trips';
+          }
+          if (route.name === 'saved') {
+            TabIcon = IconBookmark;
+            label = 'Saved';
           }
           if (route.name === 'ar') {
             TabIcon = IconAugmentedReality;
-            label = 'AR';
+            label = 'Navigate';
           }
 
           return (

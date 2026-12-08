@@ -1,0 +1,5 @@
+export interface SkeletonBoxProps {
+  width?: string | number;
+  height?: string | number;
+  children?: React.ReactNode;
+}

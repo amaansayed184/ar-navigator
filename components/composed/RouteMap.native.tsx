@@ -5,7 +5,7 @@ import { routeMapHtml, updateUserScript, type RouteMapProps } from './routeMapHt
 
 /** OSM/Leaflet overview map (replaces the Google map for route preview). */
 export function RouteMap(props: RouteMapProps) {
-  const ref = useRef<WebView>(null);
+  const ref = useRef<WebView<object>>(null);
   const { route, origin, destination, dark, color, user } = props;
   const html = useMemo(
     () => routeMapHtml({ route, origin, destination, dark, color }),
@@ -17,7 +17,7 @@ export function RouteMap(props: RouteMapProps) {
   }, [user]);
 
   return (
-    <WebView
+    <WebView<object>
       ref={ref}
       originWhitelist={['*']}
       source={{ html, baseUrl: 'https://localhost/' }}

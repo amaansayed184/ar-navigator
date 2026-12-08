@@ -1,0 +1,9 @@
+import React from 'react';
+export function AppInput({placeholder,value,onChange,type='text'}){
+const [focused,setFocused]=React.useState(false);
+return React.createElement('input',{type,placeholder,value,onChange,onFocus:()=>setFocused(true),onBlur:()=>setFocused(false),style:{
+width:'100%',boxSizing:'border-box',background:'var(--surface)',color:'var(--on-surface)',border:`1px solid ${focused?'var(--primary)':'var(--outline)'}`,
+borderRadius:'var(--radius-sm)',padding:'var(--space-md)',fontFamily:'var(--font-body)',fontSize:'var(--fs-body-md)',outline:'none',
+boxShadow:focused?'0 0 0 3px color-mix(in oklch, var(--primary) 25%, transparent)':'none',transition:'border-color var(--duration-normal) var(--ease-standard), box-shadow var(--duration-normal) var(--ease-standard)'
+}});
+}

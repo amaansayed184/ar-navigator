@@ -1,0 +1,6 @@
+export interface AppCardProps {
+  variant?: 'default'|'flat'|'outlined';
+  onPress?: () => void;
+  children?: React.ReactNode;
+  style?: React.CSSProperties;
+}

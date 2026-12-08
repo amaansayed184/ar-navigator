@@ -1,0 +1,7 @@
+export interface AppButtonProps {
+  variant?: 'primary'|'secondary'|'ghost';
+  size?: 'sm'|'md'|'lg';
+  disabled?: boolean;
+  onClick?: () => void;
+  children?: React.ReactNode;
+}

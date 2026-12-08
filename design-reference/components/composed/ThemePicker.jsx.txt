@@ -1,0 +1,6 @@
+import React from 'react';
+import {AppChip} from '../chips-badges/AppChip.jsx';
+export function ThemePicker({themes,selected=[],onToggle}){
+return React.createElement('div',{style:{display:'flex',flexWrap:'wrap',gap:'var(--space-sm)'}},
+themes.map(t=>React.createElement(AppChip,{key:t,mode:'filter',active:selected.includes(t),onClick:()=>onToggle(t)},t)));
+}

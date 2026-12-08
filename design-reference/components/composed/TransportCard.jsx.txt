@@ -1,0 +1,13 @@
+import React from 'react';
+import {AppText} from '../typography/AppText.jsx';
+import {AppCard} from '../cards/AppCard.jsx';
+import {AppChip} from '../chips-badges/AppChip.jsx';
+const ICONS={walk:'\u{1F6B6}',auto:'\u{1F6FA}',train:'\u{1F686}',cab:'\u{1F695}'};
+export function TransportCard({mode='walk',time,cost,score,onPress}){
+return React.createElement(AppCard,{variant:'outlined',onPress,style:{display:'flex',alignItems:'center',gap:'var(--space-md)'}},
+React.createElement('div',{style:{fontSize:'20px'}},ICONS[mode]),
+React.createElement('div',{style:{display:'flex',flexDirection:'column',flex:1,gap:'var(--space-xs)'}},
+React.createElement(AppText,{variant:'bodyMD',color:'onSurface',style:{textTransform:'capitalize'}},mode),
+React.createElement(AppText,{variant:'labelSM',color:'onSurfaceMuted'},`${time} \u00B7 \u20B9${cost}`)),
+score!=null&&React.createElement(AppChip,{mode:'score',score:`${score}%`},'Best'));
+}

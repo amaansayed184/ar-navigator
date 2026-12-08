@@ -1,0 +1,7 @@
+:root {
+  --duration-fast: 150ms /* @kind other */;
+  --duration-normal: 250ms /* @kind other */;
+  --duration-slow: 400ms /* @kind other */;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1) /* @kind other */;
+  --press-scale: 0.96 /* @kind other */;
+}

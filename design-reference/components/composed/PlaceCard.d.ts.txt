@@ -1,0 +1,13 @@
+export interface PlaceCardProps {
+  layout?: 'list'|'featured';
+  name: string;
+  category: string;
+  distance: string;
+  rating: number;
+  ratingCount?: number;
+  priceLevel?: number;
+  gem?: boolean;
+  verified?: boolean;
+  themes?: string[];
+  onPress?: () => void;
+}

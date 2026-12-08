@@ -1,0 +1,4 @@
+export interface AppBadgeProps {
+  variant?: 'gem'|'verified'|'family'|'accessible';
+  children?: React.ReactNode;
+}

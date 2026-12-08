@@ -1,0 +1,18 @@
+import React from 'react';
+import {AppText} from '../typography/AppText.jsx';
+import {AppCard} from '../cards/AppCard.jsx';
+import {AppBadge} from '../chips-badges/AppBadge.jsx';
+import {RatingRow} from './RatingRow.jsx';
+export function PlaceCard({layout='list',name,category,distance,rating,ratingCount,priceLevel=0,gem=false,verified=false,themes=[],onPress}){
+const image=React.createElement('div',{style:{background:'var(--surface-subtle)',borderRadius:'var(--radius-md)',display:'flex',alignItems:'center',justifyContent:'center',color:'var(--on-surface-muted)',fontFamily:'var(--font-body)',fontSize:'11px',flexShrink:0,...(layout==='featured'?{width:'100%',height:'140px'}:{width:'88px',height:'88px'})}},'image');
+const meta=React.createElement(AppText,{variant:'labelSM',color:'onSurfaceMuted'},`${category} \u00B7 ${distance}`);
+const price=priceLevel>0?React.createElement(AppText,{variant:'bodySM',color:'onSurfaceMuted'},'\u20B9'.repeat(priceLevel)):null;
+const badges=(gem||verified)&&React.createElement('div',{style:{display:'flex',gap:'var(--space-xs)'}},gem&&React.createElement(AppBadge,{variant:'gem'},'Hidden Gem'),verified&&React.createElement(AppBadge,{variant:'verified'},'Verified'));
+const body=React.createElement('div',{style:{display:'flex',flexDirection:'column',alignItems:'flex-start',gap:'var(--space-xs)',flex:1,minWidth:0}},
+React.createElement(AppText,{variant:'titleMD',color:'onSurface',style:{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',width:'100%'}},name),
+meta,
+React.createElement('div',{style:{display:'flex',alignItems:'center',gap:'var(--space-sm)'}},React.createElement(RatingRow,{rating,count:ratingCount}),price),
+badges);
+return React.createElement(AppCard,{variant:'default',onPress,style:layout==='featured'?{display:'flex',flexDirection:'column',gap:'var(--space-sm)',width:'220px'}:{display:'flex',gap:'var(--space-md)',alignItems:'center'}},
+image,body);
+}

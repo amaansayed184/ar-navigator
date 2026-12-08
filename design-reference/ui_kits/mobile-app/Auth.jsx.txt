@@ -1,0 +1,15 @@
+const {AppText,AppButton,AppInput}=window.UrbanExplorerDesignSystem_c80449;
+function Auth({onContinue}){
+const [email,setEmail]=React.useState('');
+return <div className="scr" style={{display:'flex',flexDirection:'column',justifyContent:'center',padding:24,gap:16,boxSizing:'border-box'}}>
+<AppText variant="display" color="onBackground">Urban Explorer</AppText>
+<AppText variant="bodyMD" color="onSurfaceMuted">Personalized discovery for Mumbai, powered by your interests.</AppText>
+<div style={{display:'flex',flexDirection:'column',gap:12,marginTop:8}}>
+<AppInput placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} type="email" />
+<AppInput placeholder="Password" type="password" />
+</div>
+<AppButton variant="primary" size="lg" onClick={onContinue}>Continue</AppButton>
+<AppButton variant="ghost" size="md" onClick={onContinue}>Skip for now</AppButton>
+</div>;
+}
+window.Auth=Auth;
