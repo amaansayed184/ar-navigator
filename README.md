@@ -2,6 +2,21 @@
 
 Urban Explorer is an Expo mobile app for finding nearby food spots, saving places, and planning trips. Choose **Get Here** on a place or start an itinerary to preview a walking route. On a phone, follow it on a 3D map or through arrows drawn over the rear-camera view.
 
+## Tech stack
+
+| Layer | Technologies | Role in Urban Explorer |
+| --- | --- | --- |
+| App runtime | Expo SDK 58, React Native 0.88.1, React 19.3, TypeScript 6 | One typed application serves native screens and the browser demo. Expo Router maps files under `app/` to screens. |
+| Interface | NativeWind 4, Tailwind CSS 3, React Native Gesture Handler | Shared color tokens style both screen components and utility classes. Gesture handlers support interactions such as dragging AR arrows into alignment. |
+| Remote data and local state | Axios, TanStack Query 5, Zustand 5 | Axios sends authenticated API requests. Query hooks cache server results. Zustand stores hold the selected destination, itinerary queue and location readings. |
+| Authentication | Supabase Auth, Supabase JavaScript client 2 | The app restores the user's session and supplies its access token to the tourism API client. |
+| Maps and routing | React Native Maps, Expo Location, OSRM, Valhalla, Overpass | The preview displays the route on a map. Location readings drive progress, the routers supply walking directions, and Overpass supplies street and building geometry. |
+| 3D rendering | Three.js 0.180, React Three Fiber 9, Expo GL | The renderer draws the city scene, route ribbon and moving position marker in a local coordinate system measured in metres. |
+| Camera AR | Expo Camera, React Native Skia 2.14, Reanimated 4.7 | The camera supplies the live image. Reanimated processes orientation updates and Skia draws the projected guidance. |
+| Development and builds | Vitest 5, TypeScript, ESLint, Expo development client, EAS Build | Unit tests exercise navigation maths independently of device sensors. EAS defines development and internal preview builds. |
+
+Dependency ranges, resolved package versions and build profiles are recorded in the repository. [Package manifest](package.json) · [Lockfile](package-lock.json) · [EAS profiles](eas.json)
+
 ## From discovery to directions
 
 ```mermaid
@@ -37,13 +52,37 @@ flowchart LR
     App -->|Roads and buildings for 3D view| OSM[OpenStreetMap via Overpass]
 ```
 
-Expo Router defines the screens. TanStack Query handles caching and retries for tourism data, and Zustand holds client state. Both navigation views use the same route geometry. The 3D view uses React Three Fiber. The camera view uses position and orientation readings to project guidance onto a Skia overlay.
+The tourism API and the public routing services have separate clients. For tourism requests, an Axios interceptor attaches the current session token and invokes the app's unauthorized handler on HTTP 401. The query retry policy allows one retry for a network failure, HTTP 408, HTTP 429 or a server error. A cancelled query stops immediately. [API client](services/api.ts) · [Query retry policy](utils/queryPolicy.ts)
 
 ### What happens after you select a destination
 
 The route preview fixes a starting coordinate so each new location reading can update progress without triggering a fresh directions request. The app asks OSRM for a walking route. If OSRM fails or takes more than four seconds, the app also asks Valhalla and uses the first successful response. Both responses are converted to the same list of coordinates and maneuvers. [Route selection](hooks/useRoute.ts) · [Routing service](services/routing.ts)
 
 During guidance, the navigation engine tracks progress along the path and selects the upcoming turn. A sustained deviation can trigger a new route from the current position. The 3D scene fetches roads and building outlines separately, so missing scenery can leave the walking route usable. [Navigation engine](core/nav/navigationEngine.ts) · [Rerouting](hooks/useAutoReroute.ts) · [Map scenery](services/osmScene.ts)
+
+## Inside the navigation engine
+
+```mermaid
+flowchart TD
+    Route[Walking route coordinates] --> Geometry[Segment lengths and cumulative distance]
+    GPS[Location fixes and compass] --> Pose[Filtered position and travel heading]
+    Geometry --> Progress[Project position onto the route]
+    Pose --> Progress
+    Progress --> Turns[Turn instruction and remaining distance]
+    Progress --> Arrows[Sample arrow positions along the path]
+    Turns --> Scene[3D map and guidance panel]
+    Arrows --> Project[Project route points into camera pixels]
+    Sensors[Phone orientation and eye height] --> Project
+    Project --> Overlay[Skia overlay on the camera feed]
+```
+
+**From GPS to progress.** Latitude and longitude are converted to local metres, with east along positive X and north along negative Z. The pose filter gives more weight to accurate fixes. It uses a recent direction of travel while walking and can fall back to a smoothed compass heading when stationary. The geometry code projects the position onto a route segment and returns two distances. Distance *along* the path measures progress around bends. Distance *across* the path measures how far the walker has strayed. [Geographic conversion](core/route/geo.ts) · [Pose filter](core/nav/poseFilter.ts) · [Route geometry](core/route/geometry.ts)
+
+**From a bend to an instruction.** The engine classifies the signed change in direction between segments. For example, a 12° bend counts as continuing forward, a 35° right bend becomes “Bear right,” and a 90° right bend becomes “Turn right.” Its output includes the active instruction, distance to the next waypoint, remaining route distance and arrival state. Both walking views can consume this output. [Navigation engine](core/nav/navigationEngine.ts)
+
+**From metres to camera pixels.** The app samples up to ten arrow positions at fixed 2.5-metre intervals along the path. Each arrow takes its direction from the path immediately around that point, so arrows follow a corner as it comes into view. The overlay uses the phone's rotation quaternion, with gravity and magnetic-field readings as a fallback, to express each point relative to the camera. A perspective projection uses depth and focal length to place it on screen. Reanimated worklets update the overlay on the UI thread, so turning the phone can move the arrows between GPS fixes without a React render for every frame. [Arrow placement](core/ar/pathArrows.ts) · [Projection maths](core/ar/projection.ts) · [Native overlay](components/ar/ArOverlay.native.tsx)
+
+The camera image is the background. Arrow placement assumes a ground plane and an adjustable phone height. GPS drift can shift the path sideways, and a heading error can rotate the whole overlay even when the route coordinates are correct.
 
 ## Run locally
 
