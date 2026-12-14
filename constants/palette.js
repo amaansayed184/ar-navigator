@@ -1,4 +1,4 @@
-module.exports = {
+module.exports = /** @type {const} */ ({
   dark: {
     background: '#0d0f12',
     surface: '#141720',
@@ -43,4 +43,4 @@ module.exports = {
     warning: '#d97706',
     error: '#dc2626',
   },
-};
+});

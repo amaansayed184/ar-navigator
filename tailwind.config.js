@@ -1,5 +1,5 @@
 /** @type {import('tailwindcss').Config} */
-const appColors = require('./constants/colors.js');
+const appColors = require('./constants/palette.js');
 
 module.exports = {
   content: [

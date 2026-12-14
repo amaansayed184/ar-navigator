@@ -105,6 +105,5 @@ Service addresses below describe the code configuration. This documentation does
 - [Combined native configuration](../../app.json)
 - [Navigation state](../../store/navStore.ts)
 - [Navigation-session hook](../../hooks/useNavigationSession.ts)
-- [Standalone manifest](../../../ar-navigator/package.json)
-- [Standalone integration notes](../../../ar-navigator/docs/INTEGRATION.md)
-- [Separate WebXR application](../../../IPD-27-main/ar-guiding-poc/README.md)
+- [Standalone manifest in Git history](https://github.com/amaansayed184/ar-navigator/blob/1bfa3d4/package.json)
+- [Historical integration plan](https://github.com/amaansayed184/ar-navigator/blob/1bfa3d4/docs/INTEGRATION.md)
